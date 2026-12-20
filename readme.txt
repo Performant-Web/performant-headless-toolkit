@@ -17,3 +17,4 @@ Performant Headless Toolkit is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.

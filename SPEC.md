@@ -498,7 +498,7 @@ Indexes: (`destination_hash`), (`object_id`), (`created`).
 | Changes | table `{prefix}perfheadless_changes` | empty | yes unless "Keep data" |
 | Redirects | table `{prefix}perfheadless_redirects` | empty | yes unless "Keep data" |
 | Job progress and `SendJob`'s schedule | CORE C5 | none | yes |
-| Event log | CORE C6, 30 days, cap 1,000 | empty | yes unless "Keep data" |
+| Event log | CORE C6, 30 days, cap 1,000, in table `{prefix}perfheadless_log` (`id`, `created` UTC, `type` VARCHAR(20), `level` VARCHAR(10), `message` VARCHAR(255), `data` TEXT as a JSON object; index (`created`)) | empty | yes unless "Keep data" |
 | Keep data on uninstall | option `perfheadless_keep_data` (autoload off) | off | yes |
 | Network cleaned (multisite only) | network option `perfheadless_cleaned` | not set | yes |
 
