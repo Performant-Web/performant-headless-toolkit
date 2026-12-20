@@ -47,5 +47,8 @@ tests_add_filter(
 
 require $perfheadless_tests_dir . '/includes/bootstrap.php';
 
+// The headless lab (SPEC §12): loaded, but off until a test calls Lab::start().
+require_once dirname( __DIR__ ) . '/lab/Lab.php';
+
 // get_plugin_data() for the header tests.
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
