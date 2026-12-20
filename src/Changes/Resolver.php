@@ -1,0 +1,340 @@
+<?php
+/**
+ * What is tracked, and the paths and tags of a change (SPEC §8 F3, §9).
+ *
+ * @package Performant\HeadlessToolkit
+ */
+
+namespace Performant\HeadlessToolkit\Changes;
+
+use WP_Error;
+use WP_Post;
+use WP_Term;
+
+/**
+ * Pure WordPress reads: no table, no HTTP, no hooks registered. Watcher calls it on shutdown.
+ */
+final class Resolver {
+
+	private const MAX_LIST  = 25;
+	private const MAX_TERMS = 20;
+
+	/**
+	 * Request cache for post_types() and taxonomies().
+	 *
+	 * @var array{post_types: ?string[], taxonomies: ?string[]}
+	 */
+	private static $cache = array(
+		'post_types' => null,
+		'taxonomies' => null,
+	);
+
+	/**
+	 * Forget the cached lists (a type registered or a filter added late, and tests).
+	 */
+	public static function flush(): void {
+		self::$cache = array(
+			'post_types' => null,
+			'taxonomies' => null,
+		);
+	}
+
+	/**
+	 * Tracked post types.
+	 *
+	 * @return string[]
+	 */
+	public static function post_types(): array {
+		if ( null !== self::$cache['post_types'] ) {
+			return self::$cache['post_types'];
+		}
+		$types = array();
+		foreach ( get_post_types( array( 'public' => true ), 'names' ) as $type ) {
+			if ( 'attachment' !== $type && 'revision' !== $type && is_post_type_viewable( $type ) ) {
+				$types[] = $type;
+			}
+		}
+		$filtered = apply_filters( 'perfheadless_post_types', $types );
+		$result   = array();
+		foreach ( is_array( $filtered ) ? $filtered : array() as $type ) {
+			if ( is_string( $type ) && 'attachment' !== $type && post_type_exists( $type ) ) {
+				$result[] = $type;
+			}
+		}
+		self::$cache['post_types'] = array_values( array_unique( $result ) );
+		return self::$cache['post_types'];
+	}
+
+	/**
+	 * Tracked taxonomies.
+	 *
+	 * @return string[]
+	 */
+	public static function taxonomies(): array {
+		if ( null !== self::$cache['taxonomies'] ) {
+			return self::$cache['taxonomies'];
+		}
+		$taxonomies = array();
+		foreach ( get_taxonomies( array(), 'objects' ) as $name => $taxonomy ) {
+			if ( 'post_format' !== $name && $taxonomy->public && $taxonomy->publicly_queryable ) {
+				$taxonomies[] = $name;
+			}
+		}
+		$filtered = apply_filters( 'perfheadless_taxonomies', $taxonomies );
+		$result   = array();
+		foreach ( is_array( $filtered ) ? $filtered : array() as $name ) {
+			if ( is_string( $name ) && 'post_format' !== $name && taxonomy_exists( $name ) ) {
+				$result[] = $name;
+			}
+		}
+		self::$cache['taxonomies'] = array_values( array_unique( $result ) );
+		return self::$cache['taxonomies'];
+	}
+
+	/**
+	 * A published post of a tracked type.
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	public static function is_public_post( WP_Post $post ): bool {
+		return 'publish' === $post->post_status && in_array( $post->post_type, self::post_types(), true );
+	}
+
+	/**
+	 * A term of a tracked taxonomy.
+	 *
+	 * @param WP_Term $term The term.
+	 */
+	public static function is_public_term( WP_Term $term ): bool {
+		return in_array( $term->taxonomy, self::taxonomies(), true );
+	}
+
+	/**
+	 * The path of a URL on this site, relative to the home URL, exactly as WordPress built it.
+	 *
+	 * @param string $url A URL.
+	 * @return string The path, or '' for another host.
+	 */
+	public static function path( string $url ): string {
+		$parts = wp_parse_url( $url );
+		$home  = wp_parse_url( home_url() );
+		if ( ! is_array( $parts ) || ! is_array( $home ) ) {
+			return '';
+		}
+		if ( isset( $parts['host'] ) && strtolower( $parts['host'] ) !== strtolower( $home['host'] ?? '' ) ) {
+			return '';
+		}
+		$path      = $parts['path'] ?? '';
+		$home_path = rtrim( $home['path'] ?? '', '/' );
+		if ( '' !== $home_path && 0 === strpos( $path, $home_path ) ) {
+			$rest = substr( $path, strlen( $home_path ) );
+			if ( '' === $rest || '/' === $rest[0] ) {
+				$path = $rest;
+			}
+		}
+		return '/' . ltrim( $path, '/' );
+	}
+
+	/**
+	 * A post's path.
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	public static function post_path( WP_Post $post ): string {
+		$link = get_permalink( $post );
+		return self::path( (string) $link );
+	}
+
+	/**
+	 * A term's archive path, '' when it has none.
+	 *
+	 * @param WP_Term $term The term.
+	 */
+	public static function term_path( WP_Term $term ): string {
+		$link = get_term_link( $term );
+		return is_wp_error( $link ) ? '' : self::path( $link );
+	}
+
+	/**
+	 * Paths and tags of a post change.
+	 *
+	 * @param WP_Post  $post           The post.
+	 * @param string   $reason         Why it changed.
+	 * @param string[] $own_paths      Its own paths (after, then before).
+	 * @param int[]    $other_term_ids Terms it lost, or had when deleted.
+	 * @return array{paths: string[], tags: string[]}|null
+	 */
+	public static function for_post( WP_Post $post, string $reason, array $own_paths, array $other_term_ids = array() ): ?array {
+		$paths = array_merge( $own_paths, array( '/' ) );
+		if ( 'post' === $post->post_type ) {
+			$posts_page = (int) get_option( 'page_for_posts' );
+			if ( $posts_page ) {
+				$link    = get_permalink( $posts_page );
+				$paths[] = is_string( $link ) ? self::path( $link ) : '';
+			}
+		}
+		$type_object = get_post_type_object( $post->post_type );
+		if ( $type_object && $type_object->has_archive ) {
+			$link    = get_post_type_archive_link( $post->post_type );
+			$paths[] = is_string( $link ) ? self::path( $link ) : '';
+		}
+		$tags = array( 'post-' . $post->ID, 'type-' . $post->post_type );
+		foreach ( self::terms( $post, $other_term_ids ) as $term ) {
+			$paths[] = self::term_path( $term );
+			$tags[]  = 'term-' . $term->term_id;
+		}
+		$lists = self::clean(
+			array(
+				'paths' => $paths,
+				'tags'  => $tags,
+			)
+		);
+		$lists = apply_filters( 'perfheadless_change', $lists, $reason, $post );
+		return self::finish( $lists );
+	}
+
+	/**
+	 * Paths and tags of a term change.
+	 *
+	 * @param WP_Term $term   The term.
+	 * @param string  $reason Why it changed.
+	 * @param string  $path   Its archive path (after the edit, or before the deletion).
+	 * @return array{paths: string[], tags: string[]}|null
+	 */
+	public static function for_term( WP_Term $term, string $reason, string $path ): ?array {
+		$lists = self::clean(
+			array(
+				'paths' => array( $path ),
+				'tags'  => array( 'term-' . $term->term_id, 'tax-' . $term->taxonomy ),
+			)
+		);
+		$lists = apply_filters( 'perfheadless_change', $lists, $reason, $term );
+		return self::finish( $lists );
+	}
+
+	/**
+	 * Paths and tags typed by a person. No filter; lengths are the caller's check.
+	 *
+	 * @param string[] $paths Paths.
+	 * @param string[] $tags  Tags.
+	 * @param bool     $all   Everything: the path "/".
+	 * @return array{paths: string[], tags: string[]}
+	 */
+	public static function for_manual( array $paths, array $tags, bool $all ): array {
+		if ( $all ) {
+			return array(
+				'paths' => array( '/' ),
+				'tags'  => array(),
+			);
+		}
+		return array(
+			'paths' => self::unique( $paths ),
+			'tags'  => self::unique( $tags ),
+		);
+	}
+
+	/**
+	 * Check a hand-made path.
+	 *
+	 * @param string $path The path.
+	 * @return true|WP_Error
+	 */
+	public static function check_path( string $path ) {
+		if ( '/' !== substr( $path, 0, 1 ) || strlen( $path ) > 1024 || preg_match( '/[?#\s]/', $path ) ) {
+			return new WP_Error(
+				'perfheadless_bad_path',
+				__( 'Enter a path that starts with /, without ?, # or spaces, of at most 1,024 characters.', 'performant-headless-toolkit' ),
+				array( 'status' => 400 )
+			);
+		}
+		return true;
+	}
+
+	/**
+	 * Check a hand-made tag.
+	 *
+	 * @param string $tag The tag.
+	 * @return true|WP_Error
+	 */
+	public static function check_tag( string $tag ) {
+		if ( '' === $tag || strlen( $tag ) > 256 || preg_match( '/\s/', $tag ) ) {
+			return new WP_Error(
+				'perfheadless_bad_tag',
+				__( 'Enter a tag of 1 to 256 characters, without spaces.', 'performant-headless-toolkit' ),
+				array( 'status' => 400 )
+			);
+		}
+		return true;
+	}
+
+	/**
+	 * The post's terms plus the extra ones, lowest id first, at most 20.
+	 *
+	 * @param WP_Post $post           The post.
+	 * @param int[]   $other_term_ids Extra term ids.
+	 * @return WP_Term[]
+	 */
+	private static function terms( WP_Post $post, array $other_term_ids ): array {
+		$taxonomies = self::taxonomies();
+		$by_id      = array();
+		if ( $taxonomies ) {
+			$current = wp_get_object_terms( $post->ID, $taxonomies, array( 'fields' => 'all' ) );
+			foreach ( is_wp_error( $current ) ? array() : $current as $term ) {
+				$by_id[ $term->term_id ] = $term;
+			}
+		}
+		foreach ( $other_term_ids as $id ) {
+			$term = isset( $by_id[ (int) $id ] ) ? null : get_term( (int) $id );
+			if ( $term instanceof WP_Term && self::is_public_term( $term ) ) {
+				$by_id[ $term->term_id ] = $term;
+			}
+		}
+		ksort( $by_id );
+		return array_slice( array_values( $by_id ), 0, self::MAX_TERMS );
+	}
+
+	/**
+	 * Drop non-strings, empty strings and duplicates, keeping order.
+	 *
+	 * @param mixed[] $values Values.
+	 * @return string[]
+	 */
+	private static function unique( array $values ): array {
+		$out = array();
+		foreach ( $values as $value ) {
+			if ( is_string( $value ) && '' !== $value ) {
+				$out[ $value ] = $value;
+			}
+		}
+		return array_values( $out );
+	}
+
+	/**
+	 * Clean both lists.
+	 *
+	 * @param mixed $lists Lists.
+	 * @return array{paths: string[], tags: string[]}
+	 */
+	private static function clean( $lists ): array {
+		if ( ! is_array( $lists ) ) {
+			$lists = array();
+		}
+		return array(
+			'paths' => self::unique( is_array( $lists['paths'] ?? null ) ? $lists['paths'] : array() ),
+			'tags'  => self::unique( is_array( $lists['tags'] ?? null ) ? $lists['tags'] : array() ),
+		);
+	}
+
+	/**
+	 * Clean what the filter returned, cut to 25 each, null when both are empty.
+	 *
+	 * @param mixed $lists Filter result.
+	 * @return array{paths: string[], tags: string[]}|null
+	 */
+	private static function finish( $lists ): ?array {
+		$lists          = self::clean( $lists );
+		$lists['paths'] = array_slice( $lists['paths'], 0, self::MAX_LIST );
+		$lists['tags']  = array_slice( $lists['tags'], 0, self::MAX_LIST );
+		return ( $lists['paths'] || $lists['tags'] ) ? $lists : null;
+	}
+}
