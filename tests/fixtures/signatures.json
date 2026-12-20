@@ -1,0 +1,29 @@
+{
+  "secret": "91adb5ba9ddc35f2b506549b1839236fd1dd7f509bd8da05b5f78e15b6318e18",
+  "cases": [
+    {
+      "description": "F1 test call",
+      "time": 1767225600,
+      "body": "{\"event\":\"test\"}",
+      "signature": "t=1767225600,v1=4a45dfae166c1cbe1e1914d491278057f664f548118d64353c4d65ec7fdf6ae0"
+    },
+    {
+      "description": "change with paths and tags",
+      "time": 1767225600,
+      "body": "{\"event\":\"change\",\"paths\":[\"/blog/hello-world/\",\"/\"],\"tags\":[\"post:12\",\"category:3\"],\"sent\":1767225600}",
+      "signature": "t=1767225600,v1=6ee2f2d594aa9c14079e7cd45a7fe01e2fb4f8fbdf13782f45e26526219823f3"
+    },
+    {
+      "description": "all, the whole site",
+      "time": 1767225900,
+      "body": "{\"event\":\"all\",\"paths\":[\"/\"],\"tags\":[],\"sent\":1767225900}",
+      "signature": "t=1767225900,v1=a8f08163d610c7486a39d10f81c55853ec03f3badc76da931098bb47f58bd53f"
+    },
+    {
+      "description": "non-ASCII path escaped as wp_json_encode writes it",
+      "time": 1767225900,
+      "body": "{\"event\":\"change\",\"paths\":[\"/caf\\u00e9/\"],\"tags\":[],\"sent\":1767225900}",
+      "signature": "t=1767225900,v1=d59759c5f09397db28b21b5dcab779a7d7530d80c68a187acc1dabd555d98fa1"
+    }
+  ]
+}
