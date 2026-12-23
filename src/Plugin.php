@@ -29,7 +29,9 @@ final class Plugin {
 		self::$booted = true;
 
 		Lifecycle::register();
-		( new Changes\Watcher() )->register();
+		$watcher = new Changes\Watcher();
+		$watcher->register();
+		( new Changes\Dispatcher( $watcher ) )->register();
 		Jobs\SendJob::register();
 		Jobs\CleanupJob::register();
 		( new Rest() )->register();
