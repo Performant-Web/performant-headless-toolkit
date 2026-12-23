@@ -237,9 +237,6 @@ final class Connection {
 		if ( '' !== $secret ) {
 			$this->secret->store( $secret );
 		}
-		if ( '' !== $secret ) {
-			$this->secret->store( $secret );
-		}
 
 		Settings::update( $changes );
 		Settings::update_state( array( 'last_call' => null ) );

@@ -175,6 +175,22 @@ class ConnectionTest extends WP_UnitTestCase {
 		$this->assertTrue( Settings::get()['refresh_on'] );
 	}
 
+	/**
+	 * Must never 3: the secret is written once per save, not once per line that stores it.
+	 */
+	public function test_a_save_writes_the_secret_exactly_once() {
+		$writes = 0;
+		$count  = function () use ( &$writes ) {
+			++$writes;
+		};
+		add_action( 'add_option_' . Secret::OPTION, $count );
+
+		$this->connection()->save( $this->form() );
+
+		remove_action( 'add_option_' . Secret::OPTION, $count );
+		$this->assertSame( 1, $writes );
+	}
+
 	public function test_bad_secret_or_route_changes_nothing() {
 		$c = $this->connection();
 		$c->save( $this->form() );
