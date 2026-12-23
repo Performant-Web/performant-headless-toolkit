@@ -55,7 +55,16 @@ class SecretTest extends WP_UnitTestCase {
 
 	public function test_invalid_values_are_refused_and_nothing_is_stored() {
 		$secret = $this->secret();
-		foreach ( array( str_repeat( 'a', 31 ), str_repeat( 'a', 129 ), str_repeat( 'a', 15 ) . ' ' . str_repeat( 'a', 16 ), str_repeat( 'a', 31 ) . 'é' ) as $value ) {
+		$values = array(
+			str_repeat( 'a', 31 ),
+			str_repeat( 'a', 129 ),
+			str_repeat( 'a', 15 ) . ' ' . str_repeat( 'a', 16 ),
+			str_repeat( 'a', 31 ) . 'é',
+			str_repeat( 'a', 31 ) . "\n",
+			str_repeat( 'a', 32 ) . "\n",
+			str_repeat( 'a', 128 ) . "\n",
+		);
+		foreach ( $values as $value ) {
 			$this->assertFalse( $secret->is_valid( $value ) );
 			$this->assertFalse( $secret->store( $value ) );
 		}
