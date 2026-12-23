@@ -32,6 +32,7 @@ final class Plugin {
 		$watcher = new Changes\Watcher();
 		$watcher->register();
 		( new Changes\Dispatcher( $watcher ) )->register();
+		( new Redirects\Store() )->register();
 		Jobs\SendJob::register();
 		Jobs\CleanupJob::register();
 		( new Rest() )->register();
