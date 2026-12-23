@@ -62,6 +62,18 @@ final class Rest extends RestBase {
 		$this->admin_route( '/connection/test', 'POST', array( $this, 'test' ) );
 		$this->admin_route( '/status', 'GET', array( $this, 'status' ) );
 
+		// The token is the permission (Must never 1): anyone holding a valid one may read what it names.
+		register_rest_route(
+			self::NAMESPACE,
+			'/preview',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( new Preview\Route( $this->connection ), 'answer' ),
+				'permission_callback' => '__return_true',
+				'args'                => array( 'token' => array( 'type' => 'string' ) ),
+			)
+		);
+
 		$list = array(
 			'type'  => 'array',
 			'items' => array( 'type' => 'string' ),
