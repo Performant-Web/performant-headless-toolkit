@@ -234,6 +234,72 @@ final class Resolver {
 	}
 
 	/**
+	 * Check a hand-made refresh and return its lists (SPEC F6): first failure wins, nothing is cut.
+	 *
+	 * @param mixed[] $paths Paths as typed.
+	 * @param mixed[] $tags  Tags as typed.
+	 * @param bool    $all   Everything: the lists are "/" and none, whatever else was given.
+	 * @return array{paths: string[], tags: string[]}|WP_Error
+	 */
+	public static function manual( array $paths, array $tags, bool $all ) {
+		if ( $all ) {
+			return self::for_manual( array(), array(), true );
+		}
+		$lists = self::for_manual( array_filter( $paths, 'is_string' ), array_filter( $tags, 'is_string' ), false );
+		$error = self::manual_error( $lists );
+
+		return $error ?? $lists;
+	}
+
+	/**
+	 * The first refusal of a hand-made refresh's lists.
+	 *
+	 * @param array{paths: string[], tags: string[]} $lists Cleaned lists.
+	 */
+	private static function manual_error( array $lists ): ?WP_Error {
+		$paths = count( $lists['paths'] );
+		$tags  = count( $lists['tags'] );
+		if ( ! $paths && ! $tags ) {
+			return self::refusal( 'perfheadless_nothing', __( 'Enter a path to refresh.', 'performant-headless-toolkit' ), 'paths' );
+		}
+		if ( $paths > self::MAX_LIST || $tags > self::MAX_LIST ) {
+			return self::refusal( 'perfheadless_too_many', __( 'Refresh 25 paths and 25 tags at most.', 'performant-headless-toolkit' ), $paths > self::MAX_LIST ? 'paths' : 'tags' );
+		}
+		foreach ( $lists['paths'] as $path ) {
+			$checked = self::check_path( $path );
+			if ( is_wp_error( $checked ) ) {
+				return $checked;
+			}
+		}
+		foreach ( $lists['tags'] as $tag ) {
+			$checked = self::check_tag( $tag );
+			if ( is_wp_error( $checked ) ) {
+				return $checked;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * A 400 on one input.
+	 *
+	 * @param string $code    Code.
+	 * @param string $message Message.
+	 * @param string $field   Input key.
+	 */
+	private static function refusal( string $code, string $message, string $field ): WP_Error {
+		return new WP_Error(
+			$code,
+			$message,
+			array(
+				'status' => 400,
+				'field'  => $field,
+			)
+		);
+	}
+
+	/**
 	 * Check a hand-made path.
 	 *
 	 * @param string $path The path.
@@ -243,8 +309,11 @@ final class Resolver {
 		if ( '/' !== substr( $path, 0, 1 ) || strlen( $path ) > 1024 || preg_match( '/[?#\s]/', $path ) ) {
 			return new WP_Error(
 				'perfheadless_bad_path',
-				__( 'Enter a path that starts with /, without ?, # or spaces, of at most 1,024 characters.', 'performant-headless-toolkit' ),
-				array( 'status' => 400 )
+				__( 'A path starts with / and has no ?, # or spaces.', 'performant-headless-toolkit' ),
+				array(
+					'status' => 400,
+					'field'  => 'paths',
+				)
 			);
 		}
 		return true;
@@ -260,8 +329,11 @@ final class Resolver {
 		if ( '' === $tag || strlen( $tag ) > 256 || preg_match( '/\s/', $tag ) ) {
 			return new WP_Error(
 				'perfheadless_bad_tag',
-				__( 'Enter a tag of 1 to 256 characters, without spaces.', 'performant-headless-toolkit' ),
-				array( 'status' => 400 )
+				__( 'A tag is 1 to 256 characters, without spaces.', 'performant-headless-toolkit' ),
+				array(
+					'status' => 400,
+					'field'  => 'tags',
+				)
 			);
 		}
 		return true;

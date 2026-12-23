@@ -8,6 +8,7 @@
 namespace Performant\HeadlessToolkit\Tests;
 
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use WP_REST_Request;
 
@@ -26,10 +27,17 @@ class RestTest extends LabTestCase {
 		array( 'DELETE', '/performant-headless/v1/connection' ),
 		array( 'POST', '/performant-headless/v1/connection/test' ),
 		array( 'GET', '/performant-headless/v1/status' ),
+		array( 'POST', '/performant-headless/v1/changes' ),
+		array( 'POST', '/performant-headless/v1/changes/retry' ),
 	);
 
 	public function set_up() {
 		parent::set_up();
+		// Real tables, not the suite's temporary ones: Lifecycle::ensure() checks SHOW TABLES.
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$this->drop_tables();
+		Lifecycle::ensure();
 		delete_option( Secret::OPTION );
 		delete_option( Settings::OPTION );
 		delete_option( Settings::STATE_OPTION );
@@ -43,7 +51,16 @@ class RestTest extends LabTestCase {
 	public function tear_down() {
 		global $wp_rest_server;
 		$wp_rest_server = null;
+		$this->drop_tables();
 		parent::tear_down();
+	}
+
+	private function drop_tables(): void {
+		global $wpdb;
+		foreach ( Lifecycle::TABLES as $name ) {
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . $name );
+		}
+		delete_option( Lifecycle::VERSION_OPTION );
 	}
 
 	private function call( string $method, string $route, array $params = array() ) {
@@ -157,5 +174,104 @@ class RestTest extends LabTestCase {
 			$this->assertStringNotContainsString( self::SECRET, wp_json_encode( $this->call( $method, $route )->get_data() ), $route );
 		}
 		$this->assertStringNotContainsString( self::SECRET, wp_json_encode( $this->call( 'DELETE', '/performant-headless/v1/connection' )->get_data() ) );
+	}
+
+	private function connect_refresh(): void {
+		$r = $this->call( 'POST', '/performant-headless/v1/connection', array( 'frontend_url' => Lab::url(), 'secret' => self::SECRET, 'refresh_on' => true ) );
+		$this->assertSame( 200, $r->get_status() );
+	}
+
+	private function insert_change( string $state ): void {
+		global $wpdb;
+		$wpdb->insert( $wpdb->prefix . 'perfheadless_changes', array( 'created' => current_time( 'mysql', true ), 'reason' => 'save', 'object_type' => 'post', 'paths' => '["/x/"]', 'tags' => '[]', 'state' => $state ) );
+	}
+
+	private function states(): array {
+		global $wpdb;
+		return $wpdb->get_col( 'SELECT state FROM ' . $wpdb->prefix . 'perfheadless_changes ORDER BY id' );
+	}
+
+	public function test_refresh_sends_one_change_now() {
+		$this->connect_refresh();
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( '/hello/' ) ) );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertCount( 1, Lab::requests() );
+		$body = json_decode( Lab::requests()[0]['body'], true );
+		$this->assertSame( 'change', $body['event'] );
+		$this->assertSame( array( '/hello/' ), $body['paths'] );
+		$this->assertSame( array(), $body['tags'] );
+		$change = $r->get_data()['change'];
+		$this->assertSame( 'sent', $change['state'] );
+		$this->assertSame( 200, $change['code'] );
+	}
+
+	public function test_refresh_everything_drops_the_other_unsent_changes() {
+		$this->connect_refresh();
+		$this->insert_change( 'waiting' );
+		$this->insert_change( 'waiting' );
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'all' => true ) );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertCount( 1, Lab::requests() );
+		$body = json_decode( Lab::requests()[0]['body'], true );
+		$this->assertSame( 'all', $body['event'] );
+		$this->assertSame( array( '/' ), $body['paths'] );
+		$this->assertEmpty( $body['tags'] ?? array() );
+		$this->assertSame( array( 'sent' ), $this->states() );
+	}
+
+	public function test_refresh_answers_200_with_a_failed_change_on_404() {
+		$this->connect_refresh();
+		Lab::answer( '/api/revalidate', array( '404' ) );
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( '/hello/' ) ) );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame( 'failed', $r->get_data()['change']['state'] );
+		$this->assertSame( 'no_route', $r->get_data()['change']['kind'] );
+	}
+
+	public function test_refresh_refusals_write_and_send_nothing() {
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( '/hello/' ) ) );
+		$this->assertSame( 409, $r->get_status() );
+		$this->assertSame( 'perfheadless_not_connected', $r->as_error()->get_error_code() );
+
+		$this->connect();
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( '/hello/' ) ) );
+		$this->assertSame( 409, $r->get_status() );
+		$this->assertSame( 'perfheadless_refresh_off', $r->as_error()->get_error_code() );
+		$r = $this->call( 'POST', '/performant-headless/v1/changes/retry', array( 'failed' => true ) );
+		$this->assertSame( 409, $r->get_status() );
+
+		$this->assertSame( array(), $this->states() );
+		$this->assertCount( 0, Lab::requests() );
+	}
+
+	public function test_refresh_bad_input_is_400() {
+		$this->connect_refresh();
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( 'hello' ) ) );
+		$this->assertSame( 400, $r->get_status() );
+		$this->assertSame( 'perfheadless_bad_path', $r->as_error()->get_error_code() );
+		$this->assertCount( 0, Lab::requests() );
+	}
+
+	public function test_retry_failed_and_ids() {
+		$this->connect_refresh();
+		$this->insert_change( 'failed' );
+		$this->insert_change( 'failed' );
+		$r = $this->call( 'POST', '/performant-headless/v1/changes/retry', array( 'failed' => true ) );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame( 2, $r->get_data()['retried'] );
+		$this->assertSame( array( 'queued', 'queued' ), $this->states() );
+
+		global $wpdb;
+		$wpdb->query( 'UPDATE ' . $wpdb->prefix . "perfheadless_changes SET state = 'sent'" );
+		$ids = $wpdb->get_col( 'SELECT id FROM ' . $wpdb->prefix . 'perfheadless_changes' );
+		$r   = $this->call( 'POST', '/performant-headless/v1/changes/retry', array( 'ids' => array_map( 'intval', $ids ) ) );
+		$this->assertSame( 0, $r->get_data()['retried'] );
+		$this->assertSame( array( 'sent', 'sent' ), $this->states() );
+
+		$r = $this->call( 'POST', '/performant-headless/v1/changes/retry' );
+		$this->assertSame( 400, $r->get_status() );
+		$this->assertSame( 'ids', $r->as_error()->get_error_data()['field'] );
 	}
 }
