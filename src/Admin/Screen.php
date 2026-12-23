@@ -23,7 +23,7 @@ final class Screen {
 
 	public const SLUG = 'performant-headless-toolkit';
 
-	private const ACTIONS = array( 'perfheadless_save', 'perfheadless_test', 'perfheadless_disconnect' );
+	private const ACTIONS = array( 'perfheadless_save', 'perfheadless_test', 'perfheadless_disconnect', ...RedirectsTab::ACTIONS );
 
 	private const SWITCHES = array( 'preview_on', 'refresh_on', 'redirects_on', 'public_redirect_on' );
 
@@ -130,6 +130,8 @@ final class Screen {
 			$this->save();
 		} elseif ( 'perfheadless_test' === $action ) {
 			$this->test();
+		} elseif ( in_array( $action, RedirectsTab::ACTIONS, true ) ) {
+			$this->result = RedirectsTab::handle( $action ) + array( 'tab' => 'redirects' );
 		} else {
 			$this->connection->disconnect();
 			$this->result = array( 'notice' => __( 'Disconnected. The secret and the address were deleted.', 'performant-headless-toolkit' ) );
@@ -190,13 +192,15 @@ final class Screen {
 		foreach ( array(
 			'connection' => __( 'Connection', 'performant-headless-toolkit' ),
 			'activity'   => __( 'Activity', 'performant-headless-toolkit' ),
+			'redirects'  => __( 'Redirects', 'performant-headless-toolkit' ),
 		) as $slug => $label ) {
-			$active = $slug === $tab;
-			echo '<a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG . '&tab=' . $slug ) ) . '" class="nav-tab' . ( $active ? ' nav-tab-active" aria-current="page' : '' ) . '">' . esc_html( $label ) . '</a>';
+			echo '<a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG . '&tab=' . $slug ) ) . '" class="nav-tab' . ( $slug === $tab ? ' nav-tab-active" aria-current="page' : '' ) . '">' . esc_html( $label ) . '</a>';
 		}
 		echo '</nav>';
 		if ( 'activity' === $tab ) {
 			$this->render_activity();
+		} elseif ( 'redirects' === $tab ) {
+			( new RedirectsTab( $this->connection, $this->result ) )->render();
 		} else {
 			$this->render_connection();
 		}
@@ -207,9 +211,8 @@ final class Screen {
 	 * The open tab: the one asked for, else Activity once connected (SPEC F6).
 	 */
 	private function tab(): string {
-		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only choice of tab.
-		if ( ! in_array( $tab, array( 'connection', 'activity' ), true ) ) {
-			// A posted action belongs to the Connection tab and shows its result there.
+		$tab = $this->result['tab'] ?? ( isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only choice of tab.
+		if ( ! in_array( $tab, array( 'connection', 'activity', 'redirects' ), true ) ) {
 			$tab = $this->connection->is_connected() && array() === $this->result ? 'activity' : 'connection';
 		}
 
@@ -305,22 +308,16 @@ final class Screen {
 	 * @param array<int, array<string, mixed>> $rows The page's rows.
 	 */
 	private function render_rows( array $rows ): void {
-		$posts = array();
-		$terms = array();
+		$ids = array_fill_keys( array( 'post', 'term' ), array() );
 		foreach ( $rows as $row ) {
-			if ( 'post' === $row['object_type'] ) {
-				$posts[] = (int) $row['object_id'];
-			} elseif ( 'term' === $row['object_type'] ) {
-				$terms[] = (int) $row['object_id'];
-			}
+			$ids[ $row['object_type'] ][] = (int) $row['object_id'];
 		}
-		if ( $posts ) {
-			_prime_post_caches( $posts, false, false );
+		if ( $ids['post'] ) {
+			_prime_post_caches( $ids['post'], false, false );
 		}
-		if ( $terms ) {
-			_prime_term_caches( $terms, false );
+		if ( $ids['term'] ) {
+			_prime_term_caches( $ids['term'], false );
 		}
-
 		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
 		foreach ( array( __( 'When', 'performant-headless-toolkit' ), __( 'What', 'performant-headless-toolkit' ), __( 'Paths', 'performant-headless-toolkit' ), __( 'Tags', 'performant-headless-toolkit' ), __( 'State', 'performant-headless-toolkit' ), __( 'Answer', 'performant-headless-toolkit' ) ) as $head ) {
 			echo '<th scope="col">' . esc_html( $head ) . '</th>';

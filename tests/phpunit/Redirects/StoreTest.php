@@ -304,4 +304,48 @@ class StoreTest extends WP_UnitTestCase {
 		( new Store() )->add( '/a', '/b', false );
 		$this->assertSame( 1, ( new Store() )->count() );
 	}
+
+	private function seed( string $source, string $created ): void {
+		global $wpdb;
+		$wpdb->insert(
+			$this->table,
+			array(
+				'source_hash'      => md5( $source ),
+				'source'           => $source,
+				'destination'      => '/x',
+				'destination_hash' => Store::destination_hash( '/x' ),
+				'permanent'        => 1,
+				'origin'           => 'manual',
+				'object_id'        => 0,
+				'created'          => $created,
+			)
+		);
+	}
+
+	public function test_page_lists_newest_first_by_created_then_id(): void {
+		$this->seed( '/a', '2026-01-01 00:00:00' );
+		$this->seed( '/b', '2026-01-03 00:00:00' );
+		$this->seed( '/c', '2026-01-03 00:00:00' );
+		$data = ( new Store() )->page( '', 1 );
+		$this->assertSame( array( '/c', '/b', '/a' ), array_column( $data['rows'], 'source' ) );
+		$this->assertSame( 3, $data['total'] );
+	}
+
+	public function test_page_searches_part_of_the_source_and_escapes_wildcards(): void {
+		$this->seed( '/old-one', '2026-01-01 00:00:00' );
+		$this->seed( '/gold', '2026-01-01 00:00:01' );
+		$this->seed( '/new', '2026-01-01 00:00:02' );
+		$this->assertSame( 2, ( new Store() )->page( 'old', 1 )['total'] );
+		$this->assertSame( 0, ( new Store() )->page( '%', 1 )['total'] );
+		$this->assertSame( 0, ( new Store() )->page( 'zzz', 1 )['total'] );
+	}
+
+	public function test_page_past_the_last_shows_the_last(): void {
+		for ( $i = 0; $i < 3; $i++ ) {
+			$this->seed( '/p' . $i, '2026-01-01 00:00:0' . $i );
+		}
+		$data = ( new Store() )->page( '', 9, 2 );
+		$this->assertSame( 2, $data['page'] );
+		$this->assertCount( 1, $data['rows'] );
+	}
 }
