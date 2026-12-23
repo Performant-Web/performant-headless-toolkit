@@ -34,3 +34,4 @@ Changes are sent by a background job, so saving never waits for your frontend. T
 * Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs.
 * A save never waits for the frontend: after the response has gone the changes are sent in that same request, and where the response cannot be ended early (or on a bulk import or a very large save) the background job sends them.
 * Tools → Headless Toolkit has an Activity tab: the changes newest first, 50 a page, filtered by state; it opens first once the site is connected.
+* Previews: an editor who previews a post of a type shown in the REST API is sent to the frontend's preview route with a signed link that works for 15 minutes, for that post only. Nothing is stored.

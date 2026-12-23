@@ -35,6 +35,7 @@ final class Plugin {
 		Jobs\SendJob::register();
 		Jobs\CleanupJob::register();
 		( new Rest() )->register();
+		( new Preview\Redirector() )->register();
 		if ( is_admin() ) {
 			( new Admin\Screen() )->register();
 		}
