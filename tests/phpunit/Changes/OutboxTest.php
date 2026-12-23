@@ -254,4 +254,26 @@ class OutboxTest extends WP_UnitTestCase {
 		$this->outbox()->write( array( $this->change( 321 ) ) );
 		$this->assertLessThanOrEqual( 3, $wpdb->num_queries - $before );
 	}
+
+	public function test_delete_finished_before_takes_old_finished_rows_up_to_the_limit() {
+		global $wpdb;
+		foreach ( array( 'sent', 'sent', 'sent', 'queued' ) as $state ) {
+			$wpdb->insert(
+				$this->table,
+				array(
+					'created'     => '2020-01-01 00:00:00',
+					'reason'      => 'save',
+					'object_type' => 'post',
+					'paths'       => '[]',
+					'tags'        => '[]',
+					'state'       => $state,
+				)
+			);
+		}
+
+		$this->assertSame( 2, $this->outbox()->delete_finished_before( '2021-01-01 00:00:00', 2 ) );
+		$this->assertSame( 1, $this->outbox()->delete_finished_before( '2021-01-01 00:00:00', 1000 ) );
+		$this->assertSame( 0, $this->outbox()->delete_finished_before( '2021-01-01 00:00:00', 1000 ) );
+		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE state = 'queued'" ) );
+	}
 }

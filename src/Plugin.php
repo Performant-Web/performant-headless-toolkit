@@ -30,6 +30,8 @@ final class Plugin {
 
 		Lifecycle::register();
 		( new Changes\Watcher() )->register();
+		Jobs\SendJob::register();
+		Jobs\CleanupJob::register();
 		( new Rest() )->register();
 		if ( is_admin() ) {
 			( new Admin\Screen() )->register();
