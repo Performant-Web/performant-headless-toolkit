@@ -106,7 +106,7 @@ final class Lifecycle {
 	 * @return bool Whether the tables exist.
 	 */
 	public static function ensure(): bool {
-		if ( is_multisite() && get_site_option( self::CLEANED_OPTION ) ) {
+		if ( self::is_cleaned() ) {
 			return false;
 		}
 		$stored = (int) get_option( self::VERSION_OPTION, 0 );
@@ -164,6 +164,27 @@ final class Lifecycle {
 			self::clean_network();
 		}
 		delete_site_option( self::CLEANED_OPTION );
+	}
+
+	/**
+	 * `wp performant-headless cleanup --network`: what uninstall does for each site, then mark the network cleaned
+	 * so nothing of ours runs until the plugin is activated again (SPEC §14). Walks again when already cleaned.
+	 *
+	 * @param callable|null $progress Called with the first and last site number after each page of sites.
+	 * @return int The number of sites walked.
+	 */
+	public static function cleanup_network( ?callable $progress = null ): int {
+		$walked = self::clean_network( $progress );
+		update_site_option( self::CLEANED_OPTION, 1 );
+
+		return $walked;
+	}
+
+	/**
+	 * Whether the network was cleaned and the plugin has not been activated since.
+	 */
+	public static function is_cleaned(): bool {
+		return is_multisite() && (bool) get_site_option( self::CLEANED_OPTION );
 	}
 
 	/**
@@ -275,9 +296,13 @@ final class Lifecycle {
 
 	/**
 	 * Clean every site of the network, 100 at a time, each with its own Keep data.
+	 *
+	 * @param callable|null $progress Called with the first and last site number after each page.
+	 * @return int The number of sites walked.
 	 */
-	private static function clean_network(): void {
+	private static function clean_network( ?callable $progress = null ): int {
 		$offset = 0;
+		$walked = 0;
 		do {
 			$ids = get_sites(
 				array(
@@ -291,9 +316,15 @@ final class Lifecycle {
 				self::clean_site( (bool) get_option( self::KEEP_DATA_OPTION ) );
 				restore_current_blog();
 			}
+			if ( null !== $progress && array() !== $ids ) {
+				$progress( $offset + 1, $offset + count( $ids ) );
+			}
+			$walked += count( $ids );
 			$offset += self::SITES_PER_PAGE;
 			$full    = count( $ids ) === self::SITES_PER_PAGE;
 		} while ( $full );
+
+		return $walked;
 	}
 
 	/**

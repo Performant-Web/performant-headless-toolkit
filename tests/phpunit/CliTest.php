@@ -450,4 +450,15 @@ class CliTest extends LabTestCase {
 		$this->assertSame( 2, $r['code'] );
 		$this->assertSame( 0, ( new \Performant\HeadlessToolkit\Redirects\Store() )->count() );
 	}
+
+	public function test_cleanup_needs_network_and_refuses_a_single_site() {
+		$this->assertSame( 2, $this->cli()->run_cleanup( array(), array() )['code'] );
+		if ( is_multisite() ) {
+			return;
+		}
+		$r = $this->cli()->run_cleanup( array(), array( 'network' => true ) );
+		$this->assertSame( 2, $r['code'] );
+		$this->assertStringContainsString( 'On a single site', implode( "\n", $r['lines'] ) );
+		$this->assertTrue( Lifecycle::ensure(), 'nothing was removed' );
+	}
 }

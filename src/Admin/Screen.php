@@ -115,6 +115,9 @@ final class Screen {
 	 * On load of the screen: make sure the tables exist, then handle a posted action.
 	 */
 	public function load(): void {
+		if ( Lifecycle::is_cleaned() ) {
+			return;
+		}
 		Lifecycle::ensure();
 
 		$action = isset( $_POST['perfheadless_action'] ) ? sanitize_key( wp_unslash( $_POST['perfheadless_action'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified just below.
@@ -183,6 +186,11 @@ final class Screen {
 	 * Print the screen.
 	 */
 	public function render(): void {
+		if ( Lifecycle::is_cleaned() ) {
+			echo '<div class="wrap"><h1>' . esc_html__( 'Headless Toolkit', 'performant-headless-toolkit' ) . '</h1>';
+			echo '<div class="notice notice-info inline"><p>' . esc_html__( "The plugin's data was removed from this network. Delete the plugin, or activate it again to start over.", 'performant-headless-toolkit' ) . '</p></div></div>';
+			return;
+		}
 		$header = ( new Status( $this->connection ) )->header();
 
 		echo '<div class="wrap"><h1>' . esc_html__( 'Headless Toolkit', 'performant-headless-toolkit' ) . '</h1>';
