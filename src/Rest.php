@@ -74,6 +74,17 @@ final class Rest extends RestBase {
 			)
 		);
 
+		// The list is public by design (SPEC §9): the frontend reads it with no credentials.
+		register_rest_route(
+			self::NAMESPACE,
+			'/redirects',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( new Redirects\Map(), 'serve' ),
+				'permission_callback' => '__return_true',
+			)
+		);
+
 		$list = array(
 			'type'  => 'array',
 			'items' => array( 'type' => 'string' ),

@@ -274,4 +274,53 @@ class RestTest extends LabTestCase {
 		$this->assertSame( 400, $r->get_status() );
 		$this->assertSame( 'ids', $r->as_error()->get_error_data()['field'] );
 	}
+
+	private function redirects( array $headers = array() ) {
+		wp_set_current_user( 0 );
+		$request = new WP_REST_Request( 'GET', '/performant-headless/v1/redirects' );
+		foreach ( $headers as $name => $value ) {
+			$request->set_header( $name, $value );
+		}
+
+		return rest_get_server()->dispatch( $request );
+	}
+
+	private function switch_redirects_on(): void {
+		$this->connect();
+		$r = $this->call( 'POST', '/performant-headless/v1/connection', array( 'redirects_on' => true ) );
+		$this->assertSame( 200, $r->get_status() );
+	}
+
+	public function test_redirect_list_is_404_while_the_feature_is_off() {
+		$r = $this->redirects();
+		$this->assertSame( 404, $r->get_status() );
+		$this->assertSame( 'perfheadless_redirects_off', $r->as_error()->get_error_code() );
+	}
+
+	public function test_redirect_list_is_public_with_etag_and_304() {
+		$this->switch_redirects_on();
+		\Performant\HeadlessToolkit\Redirects\Map::rebuild();
+		$stored  = json_decode( get_option( 'perfheadless_redirect_map' ) );
+		$version = $stored->version;
+
+		$r = $this->redirects();
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertEquals( $stored, $r->get_data() );
+		$this->assertSame( '"' . $version . '"', $r->get_headers()['ETag'] );
+		$this->assertSame( 'public, max-age=60', $r->get_headers()['Cache-Control'] );
+
+		$r = $this->redirects( array( 'If-None-Match' => '"' . $version . '"' ) );
+		$this->assertSame( 304, $r->get_status() );
+		$this->assertNull( $r->get_data() );
+		$this->assertSame( 304, $this->redirects( array( 'If-None-Match' => 'W/"' . $version . '"' ) )->get_status() );
+		$this->assertSame( 200, $this->redirects( array( 'If-None-Match' => '"other"' ) )->get_status() );
+	}
+
+	public function test_redirect_list_before_any_build_is_empty_but_an_object() {
+		$this->switch_redirects_on();
+		$r = $this->redirects();
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame( 0, $r->get_data()->count );
+		$this->assertStringContainsString( '"redirects":{}', wp_json_encode( $r->get_data() ) );
+	}
 }

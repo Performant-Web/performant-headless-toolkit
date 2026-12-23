@@ -71,9 +71,20 @@ final class Lifecycle {
 		if ( is_multisite() ) {
 			delete_site_option( self::CLEANED_OPTION );
 		}
-		self::migrate( 0 );
+		if ( self::migrate( 0 ) && self::has_redirects() ) {
+			Redirects\Map::rebuild();
+		}
 		Jobs::daily( 'cleanup' );
 		SendJob::for_site()->ensure();
+	}
+
+	/**
+	 * Whether the redirects table holds a row (a re-activation with kept data).
+	 */
+	private static function has_redirects(): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- a one-row existence check.
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i LIMIT 1', self::table( 'perfheadless_redirects' ) ) );
 	}
 
 	/**
