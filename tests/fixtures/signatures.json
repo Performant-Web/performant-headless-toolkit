@@ -1,0 +1,25 @@
+{
+    "secret": "test-only-not-a-secret-000000001",
+    "cases": [
+        {
+            "time": 1700000000,
+            "body": "{\"event\":\"change\",\"paths\":[\"/\"],\"tags\":[],\"sent\":1700000000}",
+            "signature": "t=1700000000,v1=3b8de1c1923dd7f2c4459b107762cda2396974ad1f37248fa71c1aaaee47f024"
+        },
+        {
+            "time": 1700000100,
+            "body": "{\"event\":\"change\",\"paths\":[\"/blog/hello/\",\"/category/news/\"],\"tags\":[\"post-12\",\"term-3\"],\"sent\":1700000100}",
+            "signature": "t=1700000100,v1=9ca240bbbb3cd650973338446b1632a7527a234599087336d392b5f187bbbc79"
+        },
+        {
+            "time": 1700000200,
+            "body": "{\"event\":\"all\",\"paths\":[\"/\"],\"tags\":[],\"sent\":1700000200}",
+            "signature": "t=1700000200,v1=30ec42be7618960f6f62624342120fa282890c09ec0575d95a7fd181566f00f9"
+        },
+        {
+            "time": 1700000300,
+            "body": "{\"event\":\"change\",\"paths\":[\"/caf\u00e9/\",\"/\u65e5\u672c\u8a9e/\"],\"tags\":[\"post-7\"],\"sent\":1700000300}",
+            "signature": "t=1700000300,v1=aa2d281bcef9286a251678f61caa0fd1564d190d08cfa889f26bea91cecaac79"
+        }
+    ]
+}
