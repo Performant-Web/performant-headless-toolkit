@@ -8,6 +8,7 @@
 namespace Performant\HeadlessToolkit\Changes;
 
 use Performant\HeadlessToolkit\Connection;
+use Performant\HeadlessToolkit\Redirects\Store;
 use Performant\HeadlessToolkit\Secret;
 use WP_Post;
 use WP_Term;
@@ -65,6 +66,13 @@ final class Watcher {
 	 * @var array<int, array{0: int, 1: string, 2: string}>
 	 */
 	private array $path_changes = array();
+
+	/**
+	 * How many of path_changes Store has already been given (path_changes() stays readable after a flush).
+	 *
+	 * @var int
+	 */
+	private int $recorded = 0;
 
 	/**
 	 * How many changes Outbox wrote (inserted or merged) in this request.
@@ -270,6 +278,12 @@ final class Watcher {
 		$this->deleted_terms = array();
 		$this->lost          = array();
 
+		// F4 records first, connected or not, so the request's own redirect list change is written with the rest.
+		$moves = array_slice( $this->path_changes, $this->recorded );
+		if ( $moves ) {
+			$this->recorded = count( $this->path_changes );
+			( new Store() )->record_moves( $moves );
+		}
 		if ( $changes && $this->connection()->is_active( 'refresh' ) ) {
 			$this->written += (int) ( new Outbox() )->write( $changes );
 		}

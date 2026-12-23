@@ -1,0 +1,273 @@
+<?php
+/**
+ * The redirect rules: every row written to or deleted from the redirects table (SPEC F4, §9).
+ *
+ * @package Performant\HeadlessToolkit
+ */
+
+namespace Performant\HeadlessToolkit\Redirects;
+
+use Performant\HeadlessToolkit\Core\Events;
+use Performant\HeadlessToolkit\Lifecycle;
+use WP_Error;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Records a redirect when a published page's path changes, adds and deletes by hand, keeps the cap.
+ * Each change that touches a row ends with Map::rebuild().
+ */
+final class Store {
+
+	public const DEFAULT_CAP = 5000;
+
+	/**
+	 * Delete a post's automatic redirects when it is deleted for good (trash fires nothing here).
+	 */
+	public function register(): void {
+		add_action( 'deleted_post', array( $this, 'on_deleted_post' ), 10, 2 );
+	}
+
+	/**
+	 * The most redirects the table holds.
+	 */
+	public static function cap(): int {
+		return max( 1, (int) apply_filters( 'perfheadless_max_redirects', self::DEFAULT_CAP ) );
+	}
+
+	/**
+	 * A source as stored: one trailing slash removed.
+	 *
+	 * @param string $path A path.
+	 */
+	public static function source( string $path ): string {
+		return '/' === substr( $path, -1 ) ? substr( $path, 0, -1 ) : $path;
+	}
+
+	/**
+	 * The hash a destination is found by: a path without its trailing slash, an address as it is.
+	 *
+	 * @param string $destination A path or an http(s) address.
+	 */
+	public static function destination_hash( string $destination ): string {
+		return md5( '/' === substr( $destination, 0, 1 ) ? untrailingslashit( $destination ) : $destination );
+	}
+
+	/**
+	 * Record the path changes of a request, in order (SPEC F4 "Recorded automatically").
+	 *
+	 * @param array<int, array{0: int, 1: string, 2: string}> $moves Post id, old path, new path.
+	 */
+	public function record_moves( array $moves ): void {
+		if ( ! $moves || ! Lifecycle::ensure() ) {
+			return;
+		}
+		$changed = false;
+		foreach ( $moves as $move ) {
+			$changed = $this->record_move( (int) $move[0], (string) $move[1], (string) $move[2] ) || $changed;
+		}
+		if ( $changed ) {
+			Map::rebuild();
+		}
+	}
+
+	/**
+	 * One move; true when a row changed.
+	 *
+	 * @param int    $post_id Post id.
+	 * @param string $moved_from     Old path.
+	 * @param string $moved_to     New path.
+	 */
+	private function record_move( int $post_id, string $moved_from, string $moved_to ): bool {
+		global $wpdb;
+		if ( '' === $moved_to || '' === $moved_from ) {
+			return false;
+		}
+		$table = Lifecycle::table( 'perfheadless_redirects' );
+		$from  = self::source( $moved_from );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- our own table.
+		$changed = (int) $wpdb->delete( $table, array( 'source_hash' => md5( self::source( $moved_to ) ) ) ) > 0;
+		$moved   = $wpdb->update(
+			$table,
+			array(
+				'destination'      => $moved_to,
+				'destination_hash' => self::destination_hash( $moved_to ),
+			),
+			array( 'destination_hash' => self::destination_hash( $moved_from ) )
+		);
+		$changed = $changed || ( is_int( $moved ) && $moved > 0 );
+		if ( '' === $from ) {
+			return $changed;
+		}
+		$id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE source_hash = %s', $table, md5( $from ) ) );
+		if ( ! $id && $this->count() >= self::cap() ) {
+			Events::record(
+				'redirect',
+				array(
+					'source'      => $moved_from,
+					'destination' => $moved_to,
+				),
+				'warning',
+				'Redirect not added: the redirect limit is reached.'
+			);
+			return $changed;
+		}
+		$row = array(
+			'source_hash'      => md5( $from ),
+			'source'           => $from,
+			'destination'      => $moved_to,
+			'destination_hash' => self::destination_hash( $moved_to ),
+			'permanent'        => 1,
+			'origin'           => 'auto',
+			'object_id'        => $post_id,
+			'created'          => gmdate( 'Y-m-d H:i:s' ),
+		);
+		if ( $id ) {
+			$wpdb->update( $table, $row, array( 'id' => $id ) );
+		} else {
+			$wpdb->insert( $table, $row );
+		}
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+
+		return true;
+	}
+
+	/**
+	 * A post was deleted for good.
+	 *
+	 * @param int   $post_id Post id.
+	 * @param mixed $post    The post (unused).
+	 */
+	public function on_deleted_post( $post_id, $post = null ): void {
+		unset( $post );
+		global $wpdb;
+		// Never creates a table: a post is deleted on every site, with or without redirects.
+		if ( (int) get_option( Lifecycle::VERSION_OPTION, 0 ) < Lifecycle::DB_VERSION ) {
+			return;
+		}
+		$suppressed = $wpdb->suppress_errors();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		$gone = $wpdb->delete(
+			Lifecycle::table( 'perfheadless_redirects' ),
+			array(
+				'origin'    => 'auto',
+				'object_id' => (int) $post_id,
+			)
+		);
+		$wpdb->suppress_errors( $suppressed );
+		if ( $gone ) {
+			Map::rebuild();
+		}
+	}
+
+	/**
+	 * Add a redirect by hand.
+	 *
+	 * @param string $source    Path to redirect from.
+	 * @param string $destination Path or http(s) address.
+	 * @param bool   $temporary Whether it is temporary (302).
+	 * @return int|WP_Error The new id.
+	 */
+	public function add( string $source, string $destination, bool $temporary ) {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return new WP_Error( 'perfheadless_table_missing', __( 'The redirects table is missing.', 'performant-headless-toolkit' ), array( 'status' => 500 ) );
+		}
+		$from  = self::source( $source );
+		$error = $this->check_source( $source, $from ) ?? $this->check_destination( $destination, $from );
+		if ( $error ) {
+			return $error;
+		}
+		$table = Lifecycle::table( 'perfheadless_redirects' );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		if ( $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE source_hash = %s', $table, md5( $from ) ) ) ) {
+			return new WP_Error( 'perfheadless_redirect_exists', __( 'A redirect from this address already exists', 'performant-headless-toolkit' ), array( 'status' => 409 ) );
+		}
+		$cap = self::cap();
+		if ( $this->count() >= $cap ) {
+			/* translators: %s: the number of redirects allowed. */
+			$message = sprintf( __( '%s redirects is the limit. Delete some, or raise it with the perfheadless_max_redirects filter.', 'performant-headless-toolkit' ), number_format_i18n( $cap ) );
+			return new WP_Error( 'perfheadless_redirect_cap', $message, array( 'status' => 409 ) );
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		$wpdb->insert(
+			$table,
+			array(
+				'source_hash'      => md5( $from ),
+				'source'           => $from,
+				'destination'      => $destination,
+				'destination_hash' => self::destination_hash( $destination ),
+				'permanent'        => $temporary ? 0 : 1,
+				'origin'           => 'manual',
+				'object_id'        => 0,
+				'created'          => gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		$id = (int) $wpdb->insert_id;
+		Map::rebuild();
+
+		return $id;
+	}
+
+	/**
+	 * Delete one redirect.
+	 *
+	 * @param int $id Row id.
+	 * @return bool False when there was no such row.
+	 */
+	public function delete( int $id ): bool {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		$gone = (int) $wpdb->delete( Lifecycle::table( 'perfheadless_redirects' ), array( 'id' => $id ) ) > 0;
+		if ( $gone ) {
+			Map::rebuild();
+		}
+
+		return $gone;
+	}
+
+	/**
+	 * Refuse a bad source.
+	 *
+	 * @param string $source As given.
+	 * @param string $from   Normalised.
+	 */
+	private function check_source( string $source, string $from ): ?WP_Error {
+		if ( '/' !== substr( $source, 0, 1 ) || '' === $from || '/' === $from || false !== strpbrk( $source, '?#' ) || strlen( $source ) > 1024 ) {
+			return new WP_Error( 'perfheadless_bad_source', __( 'Enter a path like /old-page', 'performant-headless-toolkit' ), array( 'status' => 400 ) );
+		}
+		return null;
+	}
+
+	/**
+	 * Refuse a bad destination.
+	 *
+	 * @param string $destination As given.
+	 * @param string $from        The normalised source.
+	 */
+	private function check_destination( string $destination, string $from ): ?WP_Error {
+		$is_path = '/' === substr( $destination, 0, 1 ) && '//' !== substr( $destination, 0, 2 );
+		$parts   = $is_path ? array() : wp_parse_url( $destination );
+		$is_url  = is_array( $parts ) && ! empty( $parts['host'] ) && in_array( $parts['scheme'] ?? '', array( 'http', 'https' ), true );
+		if ( ( ! $is_path && ! $is_url ) || strlen( $destination ) > 2000 ) {
+			return new WP_Error( 'perfheadless_bad_destination', __( 'Enter a path like /new-page/ or an address starting with https://', 'performant-headless-toolkit' ), array( 'status' => 400 ) );
+		}
+		if ( $is_path && untrailingslashit( $destination ) === $from ) {
+			return new WP_Error( 'perfheadless_bad_destination', __( 'The source and the destination are the same address.', 'performant-headless-toolkit' ), array( 'status' => 400 ) );
+		}
+		return null;
+	}
+
+	/**
+	 * How many rows the table holds.
+	 */
+	private function count(): int {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', Lifecycle::table( 'perfheadless_redirects' ) ) );
+	}
+}
