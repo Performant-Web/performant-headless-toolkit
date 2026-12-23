@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit\Tests;
 
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use Performant\HeadlessToolkit\Status;
 use WP_UnitTestCase;
@@ -169,9 +170,12 @@ class StatusTest extends WP_UnitTestCase {
 	public function test_disconnect_returns_to_line_7() {
 		global $wpdb;
 		$table = $wpdb->prefix . 'perfheadless_changes';
+		// A real table, not the suite's temporary one: Disconnect makes sure the tables exist first.
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 		$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
-		$wpdb->query( "CREATE TABLE {$table} ( id bigint unsigned NOT NULL AUTO_INCREMENT, state varchar(10) NOT NULL, PRIMARY KEY (id) )" );
-		$wpdb->insert( $table, array( 'state' => 'failed' ) );
+		delete_option( Lifecycle::VERSION_OPTION );
+		Lifecycle::ensure();
 
 		$this->connect( array( 'refresh_on' => true ) );
 		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
@@ -180,6 +184,7 @@ class StatusTest extends WP_UnitTestCase {
 		$this->assertSame( 'Not connected yet.', substr( $this->status()['text'], 0, 18 ) );
 		$this->assertSame( 'grey', $this->status()['colour'] );
 		$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+		delete_option( Lifecycle::VERSION_OPTION );
 	}
 
 	public function test_guides_are_empty_and_each_line_uses_one() {

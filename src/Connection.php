@@ -7,6 +7,7 @@
 
 namespace Performant\HeadlessToolkit;
 
+use Performant\HeadlessToolkit\Changes\Outbox;
 use Performant\HeadlessToolkit\Core\Settings;
 use WP_Error;
 
@@ -187,23 +188,23 @@ final class Connection {
 			$changes[ $key ] = filter_var( $new[ $key ], FILTER_VALIDATE_BOOLEAN );
 		}
 
-		return $this->store( $changes, $secret );
+		$stored = $this->store( $changes, $secret );
+		if ( ! empty( $saved['refresh_on'] ) && ! $changes['refresh_on'] ) {
+			( new Outbox() )->cancel_unsent();
+		}
+
+		return $stored;
 	}
 
 	/**
 	 * Forget the frontend: delete the secret and the address, switch everything off, cancel unsent changes. No request.
 	 */
 	public function disconnect(): void {
-		global $wpdb;
-
 		$this->secret->delete();
 		Settings::update( array_merge( array( 'frontend_url' => '' ), array_fill_keys( self::SWITCHES, false ) ) );
 		Settings::update_state( array( 'last_call' => null ) );
 
-		// Moves to Outbox::cancel_unsent() when that class exists. The table may not exist yet, so a failure is not an error.
-		$quiet = $wpdb->suppress_errors( true );
-		$wpdb->query( "UPDATE {$wpdb->prefix}perfheadless_changes SET state = 'cancelled' WHERE state IN ( 'queued', 'sending', 'waiting' )" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$wpdb->suppress_errors( $quiet );
+		( new Outbox() )->cancel_unsent();
 	}
 
 	/**
