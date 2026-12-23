@@ -30,6 +30,9 @@ final class Plugin {
 
 		Lifecycle::register();
 		( new Rest() )->register();
+		if ( is_admin() ) {
+			( new Admin\Screen() )->register();
+		}
 
 		/**
 		 * Fires once the plugin has booted.

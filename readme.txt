@@ -13,6 +13,12 @@ Preview drafts, refresh changed pages and keep old links working on a headless N
 
 Performant Headless Toolkit is in development and not yet released.
 
+To connect your frontend, open Tools → Headless Toolkit. Enter the frontend's address, save a secret (use Generate, or run `openssl rand -hex 32`), and put the same value in the frontend's environment as PERFORMANT_HEADLESS_SECRET. Then use Test connection to check both ends. Nothing is sent until you switch a feature on.
+
+== External services ==
+
+Only after you press Test connection, this plugin makes two requests to the frontend address you saved: a signed POST to your revalidate route with a test body, and a GET to your preview route without a token. They carry no content and no personal data. Nothing is sent to us or to anyone else.
+
 == Changelog ==
 
 = 0.1.0 =
