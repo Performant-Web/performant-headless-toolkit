@@ -263,10 +263,13 @@ final class Store {
 	}
 
 	/**
-	 * How many rows the table holds.
+	 * How many rows the table holds; 0 when the table is missing.
 	 */
-	private function count(): int {
+	public function count(): int {
 		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return 0;
+		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
 		return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', Lifecycle::table( 'perfheadless_redirects' ) ) );
 	}

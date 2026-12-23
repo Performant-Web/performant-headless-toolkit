@@ -298,4 +298,10 @@ class StoreTest extends WP_UnitTestCase {
 		$this->assertGreaterThan( 0, $ours );
 		$this->assertLessThanOrEqual( 8, $ours );
 	}
+
+	public function test_count_is_the_row_count() {
+		$this->assertSame( 0, ( new Store() )->count() );
+		( new Store() )->add( '/a', '/b', false );
+		$this->assertSame( 1, ( new Store() )->count() );
+	}
 }

@@ -29,6 +29,8 @@ class RestTest extends LabTestCase {
 		array( 'GET', '/performant-headless/v1/status' ),
 		array( 'POST', '/performant-headless/v1/changes' ),
 		array( 'POST', '/performant-headless/v1/changes/retry' ),
+		array( 'POST', '/performant-headless/v1/redirects' ),
+		array( 'DELETE', '/performant-headless/v1/redirects/1' ),
 	);
 
 	public function set_up() {
@@ -322,5 +324,76 @@ class RestTest extends LabTestCase {
 		$this->assertSame( 200, $r->get_status() );
 		$this->assertSame( 0, $r->get_data()->count );
 		$this->assertStringContainsString( '"redirects":{}', wp_json_encode( $r->get_data() ) );
+	}
+
+	private function add( string $source, string $destination, array $more = array() ) {
+		return $this->call( 'POST', '/performant-headless/v1/redirects', array_merge( array( 'source' => $source, 'destination' => $destination ), $more ) );
+	}
+
+	public function test_add_redirect_answers_201_and_is_listed() {
+		$this->switch_redirects_on();
+		$r = $this->add( '/old-page/', '/new-page/', array( 'temporary' => true ) );
+		$this->assertSame( 201, $r->get_status() );
+		$data = $r->get_data();
+		$this->assertSame( '/old-page', $data['source'] );
+		$this->assertFalse( $data['permanent'] );
+		$this->assertSame( 'manual', $data['origin'] );
+		$this->assertGreaterThan( 0, $data['id'] );
+		$this->assertSame( 1, $this->redirects()->get_data()->count );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+
+		$again = $this->add( '/old-page/', '/new-page/' );
+		$this->assertSame( 409, $again->get_status() );
+		$this->assertSame( 'perfheadless_redirect_exists', $again->as_error()->get_error_code() );
+	}
+
+	public function test_add_redirect_refuses_bad_input_with_the_codes() {
+		foreach ( array( array( 'old', '/n' ), array( '/', '/n' ), array( '/a?b=1', '/n' ) ) as $pair ) {
+			$r = $this->add( $pair[0], $pair[1] );
+			$this->assertSame( 400, $r->get_status() );
+			$this->assertSame( 'perfheadless_bad_source', $r->as_error()->get_error_code() );
+		}
+		$r = $this->add( '/a', '//evil.example' );
+		$this->assertSame( 400, $r->get_status() );
+		$this->assertSame( 'perfheadless_bad_destination', $r->as_error()->get_error_code() );
+	}
+
+	public function test_add_redirect_at_the_cap_is_409() {
+		add_filter( 'perfheadless_max_redirects', fn() => 1 );
+		$this->assertSame( 201, $this->add( '/a', '/b' )->get_status() );
+		$r = $this->add( '/c', '/d' );
+		$this->assertSame( 409, $r->get_status() );
+		$this->assertSame( 'perfheadless_redirect_cap', $r->as_error()->get_error_code() );
+		remove_all_filters( 'perfheadless_max_redirects' );
+	}
+
+	public function test_delete_redirect_then_404() {
+		$this->switch_redirects_on();
+		$id = $this->add( '/a', '/b' )->get_data()['id'];
+		$r  = $this->call( 'DELETE', '/performant-headless/v1/redirects/' . $id );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame(
+			array(
+				'deleted' => true,
+				'id'      => $id,
+			),
+			$r->get_data()
+		);
+		$this->assertSame( 0, $this->redirects()->get_data()->count );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$r = $this->call( 'DELETE', '/performant-headless/v1/redirects/' . $id );
+		$this->assertSame( 404, $r->get_status() );
+		$this->assertSame( 'perfheadless_redirect_not_found', $r->as_error()->get_error_code() );
+	}
+
+	public function test_redirect_routes_refuse_a_subscriber_and_a_logged_out_request() {
+		$id = $this->add( '/a', '/b' )->get_data()['id'];
+		foreach ( array( 'subscriber' => 403, '' => 401 ) as $role => $status ) {
+			wp_set_current_user( $role ? self::factory()->user->create( array( 'role' => $role ) ) : 0 );
+			$this->assertSame( $status, $this->add( '/x', '/y' )->get_status() );
+			$this->assertSame( $status, $this->call( 'DELETE', '/performant-headless/v1/redirects/' . $id )->get_status() );
+		}
+		global $wpdb;
+		$this->assertSame( 1, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}perfheadless_redirects" ) );
 	}
 }
