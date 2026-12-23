@@ -261,6 +261,40 @@ final class Store {
 	}
 
 	/**
+	 * The id of the redirect from a source, or null.
+	 *
+	 * @param string $source A path, with or without its trailing slash.
+	 */
+	public function find( string $source ): ?int {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		$id = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE source_hash = %s', Lifecycle::table( 'perfheadless_redirects' ), md5( self::source( $source ) ) ) );
+
+		return $id ? (int) $id : null;
+	}
+
+	/**
+	 * One page of rows, highest id first (for WP-CLI).
+	 *
+	 * @param int $page     Page number, 1 or more.
+	 * @param int $per_page Rows a page.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function by_id( int $page, int $per_page ): array {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- our own table.
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i ORDER BY id DESC LIMIT %d OFFSET %d', Lifecycle::table( 'perfheadless_redirects' ), $per_page, ( max( 1, $page ) - 1 ) * $per_page ), ARRAY_A );
+
+		return (array) $rows;
+	}
+
+	/**
 	 * One page of redirects for the Redirects tab, newest first (by created, then id).
 	 *
 	 * @param string $search   Part of a source; '' lists all.

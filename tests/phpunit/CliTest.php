@@ -11,6 +11,7 @@ use Performant\HeadlessToolkit\Changes\Outbox;
 use Performant\HeadlessToolkit\Cli;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Lifecycle;
+use Performant\HeadlessToolkit\Redirects\Store;
 use Performant\HeadlessToolkit\Secret;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- the changes table.
@@ -287,5 +288,92 @@ class CliTest extends LabTestCase {
 		}
 		$this->assertSame( 0, $this->cli()->run_status( array(), array() )['code'] );
 		$this->assertCount( 0, Lab::requests() );
+	}
+
+	private function redirect_map(): string {
+		return (string) get_option( \Performant\HeadlessToolkit\Redirects\Map::MAP_OPTION );
+	}
+
+	private function seed_redirects( int $n ): void {
+		global $wpdb;
+		$values = array();
+		for ( $i = 1; $i <= $n; $i++ ) {
+			$values[] = $wpdb->prepare( '(%s, %s, %s, %s, 1, %s, 0, %s)', md5( '/s' . $i ), '/s' . $i, '/d' . $i . '/', md5( '/d' . $i ), 'manual', '2026-12-0' . $i . ' 10:00:00' );
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table; values prepared above.
+		$wpdb->query( 'INSERT INTO ' . $wpdb->prefix . 'perfheadless_redirects (source_hash, source, destination, destination_hash, permanent, origin, object_id, created) VALUES ' . implode( ',', $values ) );
+	}
+
+	public function test_redirects_add_stores_and_refuses_a_second() {
+		$r = $this->cli()->run_redirects( array( 'add', '/old-page', '/new-page/' ), array( 'temporary' => true ) );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertStringContainsString( '"/old-page":{"destination":"/new-page/","permanent":false}', $this->redirect_map() );
+
+		$again = $this->cli()->run_redirects( array( 'add', '/old-page', '/new-page/' ), array() );
+		$this->assertSame( 2, $again['code'] );
+		$this->assertStringContainsString( 'A redirect from this address already exists', $again['lines'][0] );
+	}
+
+	public function test_redirects_add_refuses_bad_values_and_stores_nothing() {
+		foreach ( array( array( 'old', '/x/' ), array( '/', '/x/' ), array( '/a?b=1', '/x/' ), array( '/a', '//evil.example' ) ) as $pair ) {
+			$this->assertSame( 2, $this->cli()->run_redirects( array( 'add', $pair[0], $pair[1] ), array() )['code'] );
+		}
+		$this->assertSame( 0, ( new Store() )->count() );
+	}
+
+	public function test_redirects_add_at_the_cap_exits_2() {
+		$this->seed_redirects( 3 );
+		$cap = static fn() => 3;
+		add_filter( 'perfheadless_max_redirects', $cap );
+		$r   = $this->cli()->run_redirects( array( 'add', '/more', '/x/' ), array() );
+		remove_filter( 'perfheadless_max_redirects', $cap );
+		$this->assertSame( 2, $r['code'] );
+		$this->assertStringContainsString( 'is the limit', $r['lines'][0] );
+	}
+
+	public function test_redirects_list_csv_json_and_bad_format() {
+		$this->seed_redirects( 3 );
+		$csv  = $this->cli()->run_redirects( array( 'list' ), array( 'format' => 'csv' ) );
+		$rows = array_map( 'str_getcsv', $csv['lines'] );
+		$this->assertSame( array( 'id', 'source', 'destination', 'permanent', 'origin', 'created' ), $rows[0] );
+		$this->assertCount( 4, $rows );
+		$this->assertGreaterThan( (int) $rows[2][0], (int) $rows[1][0] );
+
+		$json = json_decode( $this->cli()->run_redirects( array( 'list' ), array( 'format' => 'json' ) )['lines'][0], true );
+		$this->assertCount( 3, $json );
+		$this->assertSame( $rows[1][0], $json[0]['id'] );
+		$this->assertSame( '1', $json[0]['permanent'] );
+
+		$this->assertSame( 2, $this->cli()->run_redirects( array( 'list' ), array( 'format' => 'xml' ) )['code'] );
+		$this->assertSame( 2, $this->cli()->run_redirects( array( 'nope' ), array() )['code'] );
+	}
+
+	public function test_redirects_list_with_no_rows() {
+		$this->assertStringStartsWith( 'No redirects yet', $this->cli()->run_redirects( array( 'list' ), array() )['lines'][0] );
+		$this->assertSame( array( '[]' ), $this->cli()->run_redirects( array( 'list' ), array( 'format' => 'json' ) )['lines'] );
+	}
+
+	public function test_redirects_delete_by_source_with_or_without_slash() {
+		$this->cli()->run_redirects( array( 'add', '/old-page', '/new-page/' ), array() );
+		$r = $this->cli()->run_redirects( array( 'delete', '/old-page/' ), array() );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertSame( 0, ( new Store() )->count() );
+		$this->assertStringNotContainsString( '/old-page', $this->redirect_map() );
+		$this->assertSame( 2, $this->cli()->run_redirects( array( 'delete', '/nope' ), array() )['code'] );
+	}
+
+	public function test_redirects_commands_exit_1_when_the_table_is_missing() {
+		$this->drop_tables();
+		$this->break = static function ( $query ) {
+			return str_contains( $query, 'CREATE TABLE' ) && str_contains( $query, 'perfheadless_log' )
+				? str_replace( 'perfheadless_log (', 'perfheadless log (', $query )
+				: $query;
+		};
+		add_filter( 'query', $this->break );
+		foreach ( array( array( 'list' ), array( 'add', '/a', '/b/' ), array( 'delete', '/a' ) ) as $args ) {
+			$r = $this->cli()->run_redirects( $args, array() );
+			$this->assertSame( 1, $r['code'] );
+			$this->assertStringContainsString( 'could not be created', $r['lines'][0] );
+		}
 	}
 }

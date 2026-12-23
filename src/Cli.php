@@ -1,6 +1,6 @@
 <?php
 /**
- * WP-CLI: status, test, refresh, list and retry (SPEC F6).
+ * WP-CLI: status, test, refresh, list, retry and redirects (SPEC F6).
  *
  * @package Performant\HeadlessToolkit
  */
@@ -12,6 +12,7 @@ use Performant\HeadlessToolkit\Changes\Resolver;
 use Performant\HeadlessToolkit\Changes\Sender;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Jobs\SendJob;
+use Performant\HeadlessToolkit\Redirects\Store;
 use WP_CLI;
 
 /**
@@ -20,9 +21,10 @@ use WP_CLI;
  */
 final class Cli {
 
-	private const STATES  = array( 'queued', 'sending', 'sent', 'waiting', 'failed', 'cancelled' );
-	private const FORMATS = array( 'table', 'json', 'csv' );
-	private const COLUMNS = array( 'id', 'created', 'reason', 'object', 'paths', 'tags', 'state', 'code', 'attempts', 'sent' );
+	private const STATES           = array( 'queued', 'sending', 'sent', 'waiting', 'failed', 'cancelled' );
+	private const FORMATS          = array( 'table', 'json', 'csv' );
+	private const REDIRECT_COLUMNS = array( 'id', 'source', 'destination', 'permanent', 'origin', 'created' );
+	private const COLUMNS          = array( 'id', 'created', 'reason', 'object', 'paths', 'tags', 'state', 'code', 'attempts', 'sent' );
 
 	/**
 	 * Most batches one `retry` sends: the table holds 5,000 rows, so this is never the limit in practice.
@@ -134,6 +136,47 @@ final class Cli {
 		$result = $this->run_list( (array) $args, (array) $assoc );
 		if ( 0 === $result['code'] && 'table' === ( $assoc['format'] ?? 'table' ) && $result['rows'] ) {
 			\WP_CLI\Utils\format_items( 'table', $result['rows'], self::COLUMNS );
+			WP_CLI::halt( 0 );
+		}
+		$this->finish( $result );
+	}
+
+	/**
+	 * List, add or delete redirects.
+	 *
+	 * ## OPTIONS
+	 *
+	 * <command>
+	 * : list, add or delete.
+	 *
+	 * [<source>]
+	 * : For add and delete: the path to redirect from.
+	 *
+	 * [<destination>]
+	 * : For add: a path or an http(s) address.
+	 *
+	 * [--temporary]
+	 * : For add: a temporary (302) redirect.
+	 *
+	 * [--format=<format>]
+	 * : For list: table, json or csv.
+	 * ---
+	 * default: table
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless redirects add /old-page /new-page/ --temporary
+	 *
+	 * @subcommand redirects
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function redirects( $args = array(), $assoc = array() ): void {
+		$result = $this->run_redirects( (array) $args, (array) $assoc );
+		if ( 0 === $result['code'] && ! empty( $result['rows'] ) ) {
+			\WP_CLI\Utils\format_items( 'table', $result['rows'], self::REDIRECT_COLUMNS );
 			WP_CLI::halt( 0 );
 		}
 		$this->finish( $result );
@@ -275,6 +318,105 @@ final class Cli {
 	}
 
 	/**
+	 * The redirects subcommands; `rows` holds the table's rows for a list.
+	 *
+	 * @param string[]             $args  The subcommand, then its arguments.
+	 * @param array<string, mixed> $assoc Flags: temporary, format.
+	 * @return array{code: int, lines: string[], rows?: array<int, array<string, string>>}
+	 */
+	public function run_redirects( array $args, array $assoc ): array {
+		$command = (string) array_shift( $args );
+		if ( ! in_array( $command, array( 'list', 'add', 'delete' ), true ) ) {
+			return $this->result( 2, array( 'Unknown redirects command ' . $command . '.' ) );
+		}
+		if ( ! Lifecycle::ensure() ) {
+			return $this->result( 1, array( ( new Status( $this->connection ) )->header()['text'] ) );
+		}
+		if ( 'list' === $command ) {
+			return $this->redirects_list( (string) ( $assoc['format'] ?? 'table' ) );
+		}
+		if ( 'add' === $command ) {
+			return $this->redirects_add( (string) ( $args[0] ?? '' ), (string) ( $args[1] ?? '' ), isset( $assoc['temporary'] ) );
+		}
+
+		return $this->redirects_delete( (string) ( $args[0] ?? '' ) );
+	}
+
+	/**
+	 * Every redirect, highest id first, read 500 at a time (the cap is 5,000).
+	 *
+	 * @param string $format table, json or csv.
+	 * @return array{code: int, lines: string[], rows?: array<int, array<string, string>>}
+	 */
+	private function redirects_list( string $format ): array {
+		if ( ! in_array( $format, self::FORMATS, true ) ) {
+			return $this->result( 2, array( 'Unknown format ' . $format . '.' ) );
+		}
+		$store = new Store();
+		$rows  = array();
+		for ( $page = 1; $page <= 10; $page++ ) {
+			$got = $store->by_id( $page, 500 );
+			foreach ( $got as $row ) {
+				$rows[] = array(
+					'id'          => (string) $row['id'],
+					'source'      => (string) $row['source'],
+					'destination' => (string) $row['destination'],
+					'permanent'   => (string) (int) $row['permanent'],
+					'origin'      => (string) $row['origin'],
+					'created'     => (string) $row['created'],
+				);
+			}
+			if ( count( $got ) < 500 ) {
+				break;
+			}
+		}
+		if ( 'json' === $format ) {
+			return $this->result( 0, array( (string) wp_json_encode( $rows ) ) );
+		}
+		if ( 'csv' === $format ) {
+			return $this->result( 0, explode( "\n", rtrim( $this->csv( $rows, self::REDIRECT_COLUMNS ), "\n" ) ) );
+		}
+		if ( ! $rows ) {
+			return $this->result( 0, array( __( "No redirects yet. One is added when you change a published page's address, or add your own.", 'performant-headless-toolkit' ) ) );
+		}
+
+		return array_merge( $this->result( 0, array() ), array( 'rows' => $rows ) );
+	}
+
+	/**
+	 * Add one redirect; every refusal exits 2, a missing table 1.
+	 *
+	 * @param string $source      Source path.
+	 * @param string $destination Destination.
+	 * @param bool   $temporary   Whether it is a 302.
+	 * @return array{code: int, lines: string[]}
+	 */
+	private function redirects_add( string $source, string $destination, bool $temporary ): array {
+		$id = ( new Store() )->add( $source, $destination, $temporary );
+		if ( is_wp_error( $id ) ) {
+			return $this->result( 'perfheadless_table_missing' === $id->get_error_code() ? 1 : 2, array( $id->get_error_message() ) );
+		}
+
+		return $this->result( 0, array( sprintf( 'Added redirect %d: %s → %s (%s).', $id, Store::source( $source ), $destination, $temporary ? 'temporary' : 'permanent' ) ) );
+	}
+
+	/**
+	 * Delete the redirect from a source; none there exits 2.
+	 *
+	 * @param string $source Source path.
+	 * @return array{code: int, lines: string[]}
+	 */
+	private function redirects_delete( string $source ): array {
+		$store = new Store();
+		$id    = $store->find( $source );
+		if ( null === $id || ! $store->delete( $id ) ) {
+			return $this->result( 2, array( 'No redirect from ' . $source . '.' ) );
+		}
+
+		return $this->result( 0, array( 'Deleted the redirect from ' . $source . '.' ) );
+	}
+
+	/**
 	 * Failed and waiting changes back to queued, then sent in batches here.
 	 *
 	 * @param string[]             $args  Positional arguments.
@@ -380,14 +522,15 @@ final class Cli {
 	/**
 	 * Rows as csv, header first.
 	 *
-	 * @param array<int, array<string, string>> $rows Rows.
+	 * @param array<int, array<string, string>> $rows    Rows.
+	 * @param string[]                          $columns The header.
 	 */
-	private function csv( array $rows ): string {
+	private function csv( array $rows, array $columns = self::COLUMNS ): string {
 		$handle = fopen( 'php://temp', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream, so fputcsv() does the quoting.
 		if ( false === $handle ) {
 			return '';
 		}
-		fputcsv( $handle, self::COLUMNS, ',', '"', '\\' );
+		fputcsv( $handle, $columns, ',', '"', '\\' );
 		foreach ( $rows as $row ) {
 			fputcsv( $handle, array_values( $row ), ',', '"', '\\' );
 		}
