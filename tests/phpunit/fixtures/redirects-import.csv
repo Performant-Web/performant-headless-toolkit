@@ -1,0 +1,4 @@
+source,destination,permanent
+/a,/a-new/,
+old,/x/,1
+/b,/b-new/,0

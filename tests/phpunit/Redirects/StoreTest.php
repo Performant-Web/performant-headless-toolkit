@@ -242,6 +242,27 @@ class StoreTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->row_count() );
 	}
 
+	/**
+	 * Check gives the same code as add.
+	 *
+	 * @dataProvider refusals
+	 * @param string $source      Source.
+	 * @param string $destination Destination.
+	 * @param string $code        Expected code.
+	 */
+	public function test_check_gives_the_same_codes( string $source, string $destination, string $code ) {
+		$this->assertSame( $code, ( new Store() )->check( $source, $destination )->get_error_code() );
+	}
+
+	public function test_check_passes_a_good_pair_and_add_can_skip_the_rebuild() {
+		$store = new Store();
+		$this->assertNull( $store->check( '/a', '/b/' ) );
+		$before = get_option( Map::MAP_OPTION );
+		$this->assertIsInt( $store->add( '/a', '/b/', false, false ) );
+		$this->assertSame( 1, $this->row_count() );
+		$this->assertSame( $before, get_option( Map::MAP_OPTION ) );
+	}
+
 	public function test_the_cap() {
 		add_filter( 'perfheadless_max_redirects', fn() => 3 );
 		$store = new Store();

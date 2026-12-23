@@ -197,15 +197,16 @@ final class Store {
 	 * @param string $source    Path to redirect from.
 	 * @param string $destination Path or http(s) address.
 	 * @param bool   $temporary Whether it is temporary (302).
+	 * @param bool   $rebuild   False to leave the list for the caller to rebuild (an import).
 	 * @return int|WP_Error The new id.
 	 */
-	public function add( string $source, string $destination, bool $temporary ) {
+	public function add( string $source, string $destination, bool $temporary, bool $rebuild = true ) {
 		global $wpdb;
 		if ( ! Lifecycle::ensure() ) {
 			return new WP_Error( 'perfheadless_table_missing', __( 'The redirects table is missing.', 'performant-headless-toolkit' ), array( 'status' => 500 ) );
 		}
 		$from  = self::source( $source );
-		$error = $this->check_source( $source, $from ) ?? $this->check_destination( $destination, $from );
+		$error = $this->check( $source, $destination );
 		if ( $error ) {
 			return $error;
 		}
@@ -235,9 +236,23 @@ final class Store {
 			)
 		);
 		$id = (int) $wpdb->insert_id;
-		Map::rebuild();
+		if ( $rebuild ) {
+			Map::rebuild();
+		}
 
 		return $id;
+	}
+
+	/**
+	 * The refusal for a bad source or destination, or null; add() runs it first.
+	 *
+	 * @param string $source      Path to redirect from.
+	 * @param string $destination Path or http(s) address.
+	 */
+	public function check( string $source, string $destination ): ?WP_Error {
+		$from = self::source( $source );
+
+		return $this->check_source( $source, $from ) ?? $this->check_destination( $destination, $from );
 	}
 
 	/**
