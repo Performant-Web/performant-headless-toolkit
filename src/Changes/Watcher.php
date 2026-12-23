@@ -67,6 +67,13 @@ final class Watcher {
 	private array $path_changes = array();
 
 	/**
+	 * How many changes Outbox wrote (inserted or merged) in this request.
+	 *
+	 * @var int
+	 */
+	private int $written = 0;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param Connection|null $connection The connection; tests pass one.
@@ -264,8 +271,15 @@ final class Watcher {
 		$this->lost          = array();
 
 		if ( $changes && $this->connection()->is_active( 'refresh' ) ) {
-			( new Outbox() )->write( $changes );
+			$this->written += (int) ( new Outbox() )->write( $changes );
 		}
+	}
+
+	/**
+	 * How many changes this request wrote; 0 when none or when flush() did not run (read by Dispatcher).
+	 */
+	public function written(): int {
+		return $this->written;
 	}
 
 	/**

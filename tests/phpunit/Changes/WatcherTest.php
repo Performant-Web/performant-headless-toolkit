@@ -95,6 +95,20 @@ class WatcherTest extends WP_UnitTestCase {
 		$this->watcher->register();
 	}
 
+	public function test_written_is_what_outbox_wrote_and_zero_with_refresh_off() {
+		$this->assertSame( 0, $this->watcher->written() );
+		self::factory()->post->create( array( 'post_name' => 'hello' ) );
+		$this->watcher->flush();
+		$this->assertSame( 1, $this->watcher->written() );
+
+		$this->connect( false );
+		$off = new Watcher();
+		$off->register();
+		self::factory()->post->create( array( 'post_name' => 'other' ) );
+		$off->flush();
+		$this->assertSame( 0, $off->written() );
+	}
+
 	public function test_refresh_off_writes_nothing() {
 		$this->connect( false );
 		self::factory()->post->create( array( 'post_name' => 'hello' ) );
