@@ -370,10 +370,84 @@ class CliTest extends LabTestCase {
 				: $query;
 		};
 		add_filter( 'query', $this->break );
-		foreach ( array( array( 'list' ), array( 'add', '/a', '/b/' ), array( 'delete', '/a' ) ) as $args ) {
+		foreach ( array( array( 'list' ), array( 'add', '/a', '/b/' ), array( 'delete', '/a' ), array( 'import', __DIR__ . '/fixtures/redirects-import.csv' ) ) as $args ) {
 			$r = $this->cli()->run_redirects( $args, array() );
 			$this->assertSame( 1, $r['code'] );
 			$this->assertStringContainsString( 'could not be created', $r['lines'][0] );
 		}
+	}
+
+	private function csv_file( string $body ): string {
+		$file = wp_tempnam( 'redirects' );
+		file_put_contents( $file, $body ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		return $file;
+	}
+
+	private function rebuild_count(): \ArrayObject {
+		$count = new \ArrayObject( array( 0 ) );
+		add_action(
+			'update_option_perfheadless_redirect_map',
+			static function () use ( $count ) {
+				$count[0]++;
+			}
+		);
+		return $count;
+	}
+
+	public function test_import_the_spec_case_adds_two_and_rebuilds_once() {
+		$count = $this->rebuild_count();
+		$r     = $this->cli()->run_redirects( array( 'import', __DIR__ . '/fixtures/redirects-import.csv' ), array() );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertStringContainsString( 'Line 3: old: Enter a path like /old-page', implode( "\n", $r['lines'] ) );
+		$this->assertStringContainsString( 'Added 2 redirects. Skipped 1.', implode( "\n", $r['lines'] ) );
+		$this->assertSame( 2, ( new \Performant\HeadlessToolkit\Redirects\Store() )->count() );
+		$this->assertSame( 1, $count[0] );
+	}
+
+	public function test_import_permanent_column() {
+		$file = $this->csv_file( "source,destination,permanent\n/a,/x/,\n/b,/x/,0\n/c,/x/,yes\n" );
+		$r    = $this->cli()->run_redirects( array( 'import', $file ), array() );
+		$this->assertStringContainsString( 'Line 4: /c: permanent must be 1 or 0', implode( "\n", $r['lines'] ) );
+		global $wpdb;
+		$this->assertSame( '1', (string) $wpdb->get_var( "SELECT permanent FROM {$wpdb->prefix}perfheadless_redirects WHERE source = '/a'" ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( '0', (string) $wpdb->get_var( "SELECT permanent FROM {$wpdb->prefix}perfheadless_redirects WHERE source = '/b'" ) ); // phpcs:ignore WordPress.DB
+	}
+
+	public function test_import_skips_existing_and_repeated_sources() {
+		$this->cli()->run_redirects( array( 'add', '/a', '/x/' ), array() );
+		$file = $this->csv_file( "source,destination\n/a,/y/\n/b,/y/\n/b/,/z/\n" );
+		$r    = $this->cli()->run_redirects( array( 'import', $file ), array() );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertCount( 3, array_filter( $r['lines'], static fn( $l ) => str_contains( $l, 'Added 1 redirects. Skipped 2.' ) || str_contains( $l, 'A redirect from this address already exists' ) ) );
+	}
+
+	public function test_import_stops_adding_at_the_cap_but_reports_every_line() {
+		$cap  = static fn() => 2;
+		add_filter( 'perfheadless_max_redirects', $cap );
+		$file = $this->csv_file( "source,destination\n/a,/x/\n/b,/x/\n/c,/x/\n/d,/x/\n" );
+		$r    = $this->cli()->run_redirects( array( 'import', $file ), array() );
+		remove_filter( 'perfheadless_max_redirects', $cap );
+		$text = implode( "\n", $r['lines'] );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertStringContainsString( 'Line 4: /c: 2 redirects is the limit', $text );
+		$this->assertStringContainsString( 'Line 5: /d:', $text );
+		$this->assertStringContainsString( 'Added 2 redirects.', $text );
+	}
+
+	public function test_import_dry_run_writes_nothing() {
+		$count = $this->rebuild_count();
+		$r     = $this->cli()->run_redirects( array( 'import', __DIR__ . '/fixtures/redirects-import.csv' ), array( 'dry-run' => true ) );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertStringContainsString( 'Line 3: old:', implode( "\n", $r['lines'] ) );
+		$this->assertStringContainsString( 'Would add 2 redirects.', implode( "\n", $r['lines'] ) );
+		$this->assertSame( 0, ( new \Performant\HeadlessToolkit\Redirects\Store() )->count() );
+		$this->assertSame( 0, $count[0] );
+	}
+
+	public function test_import_refuses_a_missing_file_and_a_wrong_header() {
+		$this->assertSame( 2, $this->cli()->run_redirects( array( 'import', '/nope/missing.csv' ), array() )['code'] );
+		$r = $this->cli()->run_redirects( array( 'import', $this->csv_file( "from,to\n/a,/b/\n" ) ), array() );
+		$this->assertSame( 2, $r['code'] );
+		$this->assertSame( 0, ( new \Performant\HeadlessToolkit\Redirects\Store() )->count() );
 	}
 }

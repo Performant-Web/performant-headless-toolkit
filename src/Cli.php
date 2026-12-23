@@ -12,6 +12,7 @@ use Performant\HeadlessToolkit\Changes\Resolver;
 use Performant\HeadlessToolkit\Changes\Sender;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Jobs\SendJob;
+use Performant\HeadlessToolkit\Redirects\Map;
 use Performant\HeadlessToolkit\Redirects\Store;
 use WP_CLI;
 
@@ -142,18 +143,21 @@ final class Cli {
 	}
 
 	/**
-	 * List, add or delete redirects.
+	 * List, add, delete or import redirects.
 	 *
 	 * ## OPTIONS
 	 *
 	 * <command>
-	 * : list, add or delete.
+	 * : list, add, delete or import.
 	 *
 	 * [<source>]
 	 * : For add and delete: the path to redirect from.
 	 *
 	 * [<destination>]
 	 * : For add: a path or an http(s) address.
+	 *
+	 * [--dry-run]
+	 * : For import: check the file and print the result, adding nothing. The file is a CSV with the header source,destination,permanent.
 	 *
 	 * [--temporary]
 	 * : For add: a temporary (302) redirect.
@@ -167,6 +171,7 @@ final class Cli {
 	 * ## EXAMPLES
 	 *
 	 *     wp performant-headless redirects add /old-page /new-page/ --temporary
+	 *     wp performant-headless redirects import redirects.csv --dry-run
 	 *
 	 * @subcommand redirects
 	 *
@@ -326,7 +331,7 @@ final class Cli {
 	 */
 	public function run_redirects( array $args, array $assoc ): array {
 		$command = (string) array_shift( $args );
-		if ( ! in_array( $command, array( 'list', 'add', 'delete' ), true ) ) {
+		if ( ! in_array( $command, array( 'list', 'add', 'delete', 'import' ), true ) ) {
 			return $this->result( 2, array( 'Unknown redirects command ' . $command . '.' ) );
 		}
 		if ( ! Lifecycle::ensure() ) {
@@ -339,7 +344,120 @@ final class Cli {
 			return $this->redirects_add( (string) ( $args[0] ?? '' ), (string) ( $args[1] ?? '' ), isset( $assoc['temporary'] ) );
 		}
 
+		if ( 'import' === $command ) {
+			return $this->redirects_import( (string) ( $args[0] ?? '' ), isset( $assoc['dry-run'] ) );
+		}
+
 		return $this->redirects_delete( (string) ( $args[0] ?? '' ) );
+	}
+
+	/**
+	 * Import a CSV of redirects, one row at a time, rebuilding the list once at the end.
+	 *
+	 * @param string $file   Path to the CSV.
+	 * @param bool   $dry_run Check only.
+	 * @return array{code: int, lines: string[]}
+	 */
+	private function redirects_import( string $file, bool $dry_run ): array {
+		if ( '' === $file || ! file_exists( $file ) ) {
+			return $this->result( 2, array( 'File not found: ' . $file . '.' ) );
+		}
+		$handle = is_file( $file ) ? @fopen( $file, 'r' ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors, WordPress.WP.AlternativeFunctions -- one row at a time; a failure is reported below.
+		if ( ! $handle ) {
+			return $this->result( 1, array( 'Can\'t read ' . $file . '.' ) );
+		}
+		$header = fgetcsv( $handle, 0, ',', '"', '' );
+		$cells  = is_array( $header ) ? array_map( static fn( $c ) => strtolower( trim( (string) preg_replace( '/^\xEF\xBB\xBF/', '', (string) $c ) ) ), $header ) : array();
+		if ( array( 'source', 'destination' ) !== $cells && array( 'source', 'destination', 'permanent' ) !== $cells ) {
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+			return $this->result( 2, array( 'The first line must be source,destination,permanent.' ) );
+		}
+		$out = $this->import_rows( $handle, $dry_run );
+		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		if ( $out['added'] > 0 && ! $dry_run ) {
+			Map::rebuild();
+		}
+		$out['lines'][] = $dry_run
+			? sprintf( 'Would add %d redirects. Skipped %d.', $out['added'], $out['skipped'] )
+			: sprintf( 'Added %d redirects. Skipped %d.', $out['added'], $out['skipped'] );
+
+		return $this->result( 0, $out['lines'] );
+	}
+
+	/**
+	 * The data rows of an import, after the header.
+	 *
+	 * @param resource $handle  The open file.
+	 * @param bool     $dry_run Check only.
+	 * @return array{added: int, skipped: int, lines: string[]}
+	 */
+	private function import_rows( $handle, bool $dry_run ): array {
+		$store = new Store();
+		$out   = array(
+			'added'   => 0,
+			'skipped' => 0,
+			'lines'   => array(),
+		);
+		$seen  = array();
+		$line  = 1;
+		while ( true ) {
+			$row = fgetcsv( $handle, 0, ',', '"', '' );
+			if ( false === $row ) {
+				break;
+			}
+			++$line;
+			if ( array( null ) === $row ) {
+				continue;
+			}
+			$source = trim( (string) ( $row[0] ?? '' ) );
+			$perm   = trim( (string) ( $row[2] ?? '' ) );
+			$error  = $this->import_row( $store, $source, trim( (string) ( $row[1] ?? '' ) ), $perm, $dry_run, $seen, $out['added'] );
+			if ( null === $error ) {
+				++$out['added'];
+				continue;
+			}
+			++$out['skipped'];
+			$out['lines'][] = sprintf( 'Line %d: %s: %s', $line, $source, $error );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * One row: null when it was added (or would be), else the reason it was skipped.
+	 *
+	 * @param Store              $store       The store.
+	 * @param string             $source      Source cell.
+	 * @param string             $destination Destination cell.
+	 * @param string             $perm        Permanent cell.
+	 * @param bool               $dry_run     Check only.
+	 * @param array<string,bool> $seen        Sources met so far in a dry run.
+	 * @param int                $added       Rows added so far.
+	 */
+	private function import_row( Store $store, string $source, string $destination, string $perm, bool $dry_run, array &$seen, int $added ): ?string {
+		if ( ! in_array( $perm, array( '', '0', '1' ), true ) ) {
+			return 'permanent must be 1 or 0';
+		}
+		if ( ! $dry_run ) {
+			$result = $store->add( $source, $destination, '0' === $perm, false );
+
+			return is_wp_error( $result ) ? $result->get_error_message() : null;
+		}
+		$error = $store->check( $source, $destination );
+		$key   = Store::source( $source );
+		if ( ! $error && ( isset( $seen[ $key ] ) || null !== $store->find( $source ) ) ) {
+			return __( 'A redirect from this address already exists', 'performant-headless-toolkit' );
+		}
+		if ( ! $error && $store->count() + $added >= Store::cap() ) {
+			/* translators: %s: the number of redirects allowed. */
+			return sprintf( __( '%s redirects is the limit. Delete some, or raise it with the perfheadless_max_redirects filter.', 'performant-headless-toolkit' ), number_format_i18n( Store::cap() ) );
+		}
+		if ( $error ) {
+			return $error->get_error_message();
+		}
+		$seen[ $key ] = true;
+
+		return null;
 	}
 
 	/**
