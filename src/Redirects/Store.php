@@ -231,6 +231,40 @@ final class Store {
 	}
 
 	/**
+	 * One page of redirects for the Redirects tab, newest first (by created, then id).
+	 *
+	 * @param string $search   Part of a source; '' lists all.
+	 * @param int    $page     Page number, 1 or more; a page past the last shows the last.
+	 * @param int    $per_page Rows a page.
+	 * @return array{rows: array<int, array<string, mixed>>, total: int, page: int}
+	 */
+	public function page( string $search, int $page, int $per_page = 50 ): array {
+		global $wpdb;
+		$empty = array(
+			'rows'  => array(),
+			'total' => 0,
+			'page'  => 1,
+		);
+		if ( ! Lifecycle::ensure() ) {
+			return $empty;
+		}
+		$per_page = max( 1, $per_page );
+		$table    = Lifecycle::table( 'perfheadless_redirects' );
+		$where    = '' === $search ? '' : $wpdb->prepare( 'WHERE source LIKE %s', '%' . $wpdb->esc_like( $search ) . '%' );
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table; $where is prepared above.
+		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} {$where}" );
+		$page  = min( max( 1, $page ), max( 1, (int) ceil( $total / $per_page ) ) );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} {$where} ORDER BY created DESC, id DESC LIMIT %d OFFSET %d", $per_page, ( $page - 1 ) * $per_page ), ARRAY_A );
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		return array(
+			'rows'  => (array) $rows,
+			'total' => $total,
+			'page'  => $page,
+		);
+	}
+
+	/**
 	 * Refuse a bad source.
 	 *
 	 * @param string $source As given.
