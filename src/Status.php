@@ -1,0 +1,187 @@
+<?php
+/**
+ * The status header: the first matching line of SPEC F6's table (milestone 1's lines).
+ *
+ * @package Performant\HeadlessToolkit
+ */
+
+namespace Performant\HeadlessToolkit;
+
+use Performant\HeadlessToolkit\Core\Settings;
+
+/**
+ * Reads current data only, so each line clears as soon as its cause does. Returns plain text; the screen escapes it.
+ * The amber lines arrive with milestones 2 and 4.
+ */
+final class Status {
+
+	/**
+	 * Guide per line key. Empty until a guide exists: the screen then shows no "Learn more" link.
+	 */
+	public const GUIDES = array(
+		'tables'     => '',
+		'permalinks' => '',
+		'signature'  => '',
+		'route'      => '',
+		'redirect'   => '',
+		'address'    => '',
+	);
+
+	private const SWITCHES = array( 'preview_on', 'refresh_on', 'redirects_on', 'public_redirect_on' );
+
+	/**
+	 * The connection.
+	 *
+	 * @var Connection
+	 */
+	private Connection $connection;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param Connection $connection The connection.
+	 */
+	public function __construct( Connection $connection ) {
+		$this->connection = $connection;
+	}
+
+	/**
+	 * The first matching line.
+	 *
+	 * @return array{colour: string, text: string, fix: string, guide: string}
+	 */
+	public function header(): array {
+		$state = Settings::state();
+
+		if ( null !== $state['table_error'] && '' !== $state['table_error'] ) {
+			/* translators: %s: the database error. */
+			return $this->line( 'red', sprintf( __( "The plugin's tables could not be created: %s", 'performant-headless-toolkit' ), $state['table_error'] ), '', 'tables' );
+		}
+
+		if ( ! $this->connection->is_connected() ) {
+			return $this->line( 'grey', __( "Not connected yet. Enter your frontend's address and a shared secret. Nothing is sent until you switch a feature on.", 'performant-headless-toolkit' ), '', 'address' );
+		}
+
+		if ( '' === (string) get_option( 'permalink_structure' ) ) {
+			return $this->line(
+				'red',
+				__( "Permalinks are set to Plain, so page addresses can't be worked out. Previews, refreshes and redirects are paused.", 'performant-headless-toolkit' ),
+				__( 'Choose another structure in Settings → Permalinks.', 'performant-headless-toolkit' ),
+				'permalinks'
+			);
+		}
+
+		$call = $this->call_line( $state['last_call'] );
+		if ( null !== $call ) {
+			return $call;
+		}
+
+		return $this->connected_line( $state['last_sent'] );
+	}
+
+	/**
+	 * The red line for the last call's kind, if it has one.
+	 *
+	 * @param array<string, mixed>|null $call The last call.
+	 * @return array{colour: string, text: string, fix: string, guide: string}|null
+	 */
+	private function call_line( ?array $call ): ?array {
+		$kind  = is_array( $call ) && isset( $call['kind'] ) ? (string) $call['kind'] : '';
+		$error = is_array( $call ) && isset( $call['error'] ) ? (string) $call['error'] : '';
+
+		switch ( $kind ) {
+			case 'refused':
+				return $this->line(
+					'red',
+					__( 'The frontend refused the signature.', 'performant-headless-toolkit' ),
+					__( 'Check that PERFORMANT_HEADLESS_SECRET on the frontend matches the secret saved here, and that both servers\' clocks are right.', 'performant-headless-toolkit' ),
+					'signature'
+				);
+			case 'no_route':
+				return $this->line(
+					'red',
+					/* translators: %s: the revalidate address and route. */
+					sprintf( __( 'No revalidate route at %s.', 'performant-headless-toolkit' ), $this->connection->url_for( 'revalidate' ) ),
+					__( 'Add the route handler from the Connection tab, or correct the route.', 'performant-headless-toolkit' ),
+					'route'
+				);
+			case 'redirected':
+				return $this->line(
+					'red',
+					/* translators: %s: the address the frontend redirected to. */
+					sprintf( __( 'The frontend answered with a redirect to %s.', 'performant-headless-toolkit' ), $error ),
+					__( 'Save that address on the Connection tab.', 'performant-headless-toolkit' ),
+					'redirect'
+				);
+			case 'unsafe':
+				return $this->line( 'red', $error, '', 'address' );
+		}
+
+		return null;
+	}
+
+	/**
+	 * The green or grey line of a connected site.
+	 *
+	 * @param int|null $last_sent When the last change was sent.
+	 * @return array{colour: string, text: string, fix: string, guide: string}
+	 */
+	private function connected_line( ?int $last_sent ): array {
+		$settings = Settings::get();
+		$host     = $this->host( (string) $settings['frontend_url'] );
+		$on       = false;
+		foreach ( self::SWITCHES as $key ) {
+			$on = $on || $settings[ $key ];
+		}
+
+		if ( ! $on ) {
+			/* translators: %s: the frontend host. */
+			return $this->line( 'grey', sprintf( __( 'Connected to %s. Nothing is switched on yet.', 'performant-headless-toolkit' ), $host ), '', '' );
+		}
+
+		if ( null === $last_sent ) {
+			/* translators: %s: the frontend host. */
+			return $this->line( 'green', sprintf( __( 'Connected to %s. No changes sent yet.', 'performant-headless-toolkit' ), $host ), '', '' );
+		}
+
+		$format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+
+		return $this->line(
+			'green',
+			/* translators: 1: the frontend host, 2: the date of the last change sent. */
+			sprintf( __( 'Connected to %1$s. Last change sent %2$s.', 'performant-headless-toolkit' ), $host, wp_date( $format, $last_sent ) ),
+			'',
+			''
+		);
+	}
+
+	/**
+	 * The host of an address, with its port when it has one. Never the path.
+	 *
+	 * @param string $url The frontend address.
+	 */
+	private function host( string $url ): string {
+		$parts = wp_parse_url( $url );
+		$host  = is_array( $parts ) && isset( $parts['host'] ) ? $parts['host'] : '';
+
+		return isset( $parts['port'] ) ? $host . ':' . $parts['port'] : $host;
+	}
+
+	/**
+	 * Build a line; the guide is the value of the key, '' when none exists yet.
+	 *
+	 * @param string $colour red, amber, green or grey.
+	 * @param string $text   What is wrong or true.
+	 * @param string $fix    What to do.
+	 * @param string $key    A key of GUIDES, or ''.
+	 * @return array{colour: string, text: string, fix: string, guide: string}
+	 */
+	private function line( string $colour, string $text, string $fix, string $key ): array {
+		return array(
+			'colour' => $colour,
+			'text'   => $text,
+			'fix'    => $fix,
+			'guide'  => self::GUIDES[ $key ] ?? '',
+		);
+	}
+}
