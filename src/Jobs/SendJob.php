@@ -108,16 +108,30 @@ class SendJob {
 		while ( $batches < self::BATCHES && $this->now() < $deadline && $this->outbox->has_claimable() ) {
 			++$batches;
 			if ( ! $this->sender->send_batch( self::TIMEOUT )['ids'] ) {
-				break;
+				// Claimed nothing although something is claimable: do not loop, look again later.
+				return $this->wait_and_stop();
 			}
 		}
-		if ( $this->outbox->has_claimable() ) {
-			return true;
-		}
+		return $this->outbox->has_claimable() ? true : $this->finish();
+	}
+
+	/**
+	 * Schedule the run at the earliest waiting change, if any. Ends the run.
+	 */
+	private function finish(): bool {
 		$next = $this->outbox->earliest_next_try();
 		if ( null !== $next ) {
 			Jobs::start_in( self::NAME, max( 1, $next - $this->now() ) );
 		}
+
+		return false;
+	}
+
+	/**
+	 * Ends the run and tries again after the stale wait.
+	 */
+	private function wait_and_stop(): bool {
+		Jobs::start_in( self::NAME, self::STALE_WAIT );
 
 		return false;
 	}

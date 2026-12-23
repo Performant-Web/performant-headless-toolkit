@@ -120,6 +120,18 @@ class SendJobTest extends LabTestCase {
 		$this->assertNull( Jobs::status( SendJob::NAME )['next'] );
 	}
 
+	public function test_a_batch_that_claims_nothing_while_something_is_claimable_waits_instead_of_looping() {
+		$this->job();
+		$this->queue( 3 );
+		$outbox = new Outbox( fn() => $this->now );
+		$sender = $this->getMockBuilder( Sender::class )->disableOriginalConstructor()->onlyMethods( array( 'send_batch' ) )->getMock();
+		$sender->expects( $this->once() )->method( 'send_batch' )->willReturn( array( 'ids' => array() ) );
+		$job = new SendJob( new Connection( new Secret( fn() => $this->now ), static fn() => array() ), $sender, $outbox, fn() => $this->now );
+
+		$this->assertFalse( $job->run( $this->now + 20 ) );
+		$this->assertEqualsWithDelta( time() + 120, Jobs::status( SendJob::NAME )['next'], 3 );
+	}
+
 	public function test_a_run_makes_5_posts_at_most_and_the_next_sends_the_rest() {
 		$job = $this->job();
 		$this->queue( 28, 25 );

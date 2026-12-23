@@ -31,6 +31,9 @@ class JobsTest extends WP_UnitTestCase {
 		Jobs::unschedule_all();
 		Jobs::clear_locks();
 		Jobs::use_runner( null );
+		if ( class_exists( \Perfheadless_AS_Stub::class, false ) ) {
+			\Perfheadless_AS_Stub::reset();
+		}
 		parent::tear_down();
 	}
 
@@ -171,5 +174,54 @@ class JobsTest extends WP_UnitTestCase {
 		$this->assertFalse( Jobs::start( 't' ) );
 		Jobs::unschedule_all();
 		$this->assertNull( Jobs::status( 't' )['next'] );
+	}
+
+	private function use_stub_runner(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/action-scheduler-stub.php';
+		\Perfheadless_AS_Stub::reset();
+		Jobs::use_runner( Jobs::ACTION_SCHEDULER );
+	}
+
+	public function test_a_callback_returning_true_reschedules_while_action_scheduler_reports_it_in_progress() {
+		$this->use_stub_runner();
+		Jobs::register( 't', array( 'callback' => '__return_true' ) );
+		\Perfheadless_AS_Stub::$running = true;
+
+		Jobs::run( 't' );
+
+		$this->assertCount( 1, \Perfheadless_AS_Stub::$pending['perfheadless_job_t'] ?? array() );
+	}
+
+	public function test_start_in_inside_a_run_schedules_at_the_delay_on_action_scheduler() {
+		$this->use_stub_runner();
+		Jobs::register(
+			't',
+			array(
+				'callback' => static function () {
+					\Perfheadless_AS_Stub::$running = true;
+					Jobs::start_in( 't', 60 );
+					return false;
+				},
+			)
+		);
+
+		$before = time();
+		Jobs::run( 't' );
+
+		$times = \Perfheadless_AS_Stub::$pending['perfheadless_job_t'] ?? array();
+		$this->assertCount( 1, $times );
+		$this->assertEqualsWithDelta( $before + 60, $times[0], 3 );
+	}
+
+	public function test_start_twice_outside_a_run_schedules_once_and_status_counts_a_running_action() {
+		$this->use_stub_runner();
+		Jobs::register( 't', array( 'callback' => '__return_false' ) );
+
+		$this->assertTrue( Jobs::start( 't' ) );
+		$this->assertFalse( Jobs::start( 't' ) );
+		$this->assertCount( 1, \Perfheadless_AS_Stub::$pending['perfheadless_job_t'] );
+
+		\Perfheadless_AS_Stub::$running = true;
+		$this->assertNotNull( Jobs::status( 't' )['next'] );
 	}
 }

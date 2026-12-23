@@ -87,7 +87,7 @@ final class Jobs {
 	 * @param int    $seconds Delay.
 	 */
 	public static function start_in( string $name, int $seconds ): bool {
-		if ( null !== self::next( $name ) ) {
+		if ( null !== self::next( $name, false ) ) {
 			return false;
 		}
 		$time = time() + max( 0, $seconds );
@@ -249,13 +249,17 @@ final class Jobs {
 	/**
 	 * The pending run's time, null when none is scheduled.
 	 *
-	 * @param string $name Job name.
+	 * @param string $name          Job name.
+	 * @param bool   $count_running Whether an Action Scheduler action in progress (it answers true) counts as due now.
 	 */
-	private static function next( string $name ): ?int {
+	private static function next( string $name, bool $count_running = true ): ?int {
 		if ( self::uses_action_scheduler() ) {
 			$next = as_next_scheduled_action( self::hook( $name ), array(), self::GROUP );
+			if ( true === $next ) {
+				return $count_running ? time() : null;
+			}
 
-			return false === $next || null === $next ? null : ( true === $next ? time() : (int) $next );
+			return false === $next || null === $next ? null : (int) $next;
 		}
 		$next = wp_next_scheduled( self::hook( $name ) );
 
