@@ -29,6 +29,7 @@ final class Plugin {
 		self::$booted = true;
 
 		Lifecycle::register();
+		( new Changes\Watcher() )->register();
 		( new Rest() )->register();
 		if ( is_admin() ) {
 			( new Admin\Screen() )->register();
