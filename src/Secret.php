@@ -43,7 +43,8 @@ final class Secret {
 	 * @param string $value The candidate secret.
 	 */
 	public function is_valid( string $value ): bool {
-		return 1 === preg_match( '/^[\x21-\x7E]{32,128}$/', $value );
+		// \z, not $: PCRE's $ also matches before a final newline, which would let "...\n" through.
+		return 1 === preg_match( '/^[\x21-\x7E]{32,128}\z/', $value );
 	}
 
 	/**
