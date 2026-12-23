@@ -41,6 +41,28 @@ class LifecycleTest extends WP_UnitTestCase {
 		parent::tear_down();
 	}
 
+	public function test_activation_builds_the_redirect_list_only_when_there_are_rows() {
+		Lifecycle::activate();
+		$this->assertFalse( get_option( 'perfheadless_redirect_map' ) );
+
+		global $wpdb;
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			$wpdb->prefix . 'perfheadless_redirects',
+			array(
+				'source_hash'      => md5( '/a' ),
+				'source'           => '/a',
+				'destination'      => '/b/',
+				'destination_hash' => md5( '/b/' ),
+				'permanent'        => 1,
+				'origin'           => 'manual',
+				'object_id'        => 0,
+				'created'          => current_time( 'mysql', true ),
+			)
+		);
+		Lifecycle::activate();
+		$this->assertStringContainsString( '"count":1', (string) get_option( 'perfheadless_redirect_map' ) );
+	}
+
 	public function test_activation_creates_the_three_tables_with_their_columns_and_indexes() {
 		Lifecycle::activate();
 
