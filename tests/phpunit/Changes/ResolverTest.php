@@ -201,4 +201,28 @@ class ResolverTest extends WP_UnitTestCase {
 		$this->assertSame( $this->lists( array( '/' ), array() ), Resolver::for_manual( array( '/a/' ), array( 't' ), true ) );
 		$this->assertSame( $this->lists( array( '/a/' ), array( 't' ) ), Resolver::for_manual( array( '/a/', '/a/' ), array( 't', 't' ), false ) );
 	}
+
+	public function test_manual_checks() {
+		$ok = Resolver::manual( array( '/hello/', '/hello/' ), array( 't' ), false );
+		$this->assertSame( $this->lists( array( '/hello/' ), array( 't' ) ), $ok );
+		$this->assertSame( $this->lists( array( '/' ), array() ), Resolver::manual( array( 'bad' ), array( 'a b' ), true ) );
+
+		$cases = array(
+			'perfheadless_bad_path'  => array( array( 'hello' ), array() ),
+			'perfheadless_bad_path2' => array( array( '/a?b' ), array() ),
+			'perfheadless_bad_path3' => array( array( '/a#b' ), array() ),
+			'perfheadless_bad_path4' => array( array( '/a b' ), array() ),
+			'perfheadless_bad_path5' => array( array( '/' . str_repeat( 'a', 1024 ) ), array() ),
+			'perfheadless_bad_tag'   => array( array(), array( 'a b' ) ),
+			'perfheadless_bad_tag2'  => array( array(), array( str_repeat( 'a', 257 ) ) ),
+			'perfheadless_nothing'   => array( array(), array() ),
+			'perfheadless_too_many'  => array( array_map( fn( $i ) => "/p$i/", range( 1, 26 ) ), array() ),
+		);
+		foreach ( $cases as $code => $args ) {
+			$error = Resolver::manual( $args[0], $args[1], false );
+			$this->assertWPError( $error );
+			$this->assertSame( rtrim( $code, '2345' ), $error->get_error_code() );
+		}
+		$this->assertSame( 'tags', Resolver::manual( array(), array( 'a b' ), false )->get_error_data()['field'] );
+	}
 }

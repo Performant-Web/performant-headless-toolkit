@@ -14,6 +14,8 @@ const REST: string[] = [
 	'/performant-headless/v1/connection',
 	'/performant-headless/v1/connection/test',
 	'/performant-headless/v1/status',
+	'/performant-headless/v1/changes',
+	'/performant-headless/v1/changes/retry',
 ];
 const AJAX: string[] = [];
 const ADMIN_POST: string[] = [];
@@ -43,6 +45,8 @@ test.describe( 'Org pain suite: our entry points', () => {
 		[ 'DELETE', '/wp-json/performant-headless/v1/connection' ],
 		[ 'POST', '/wp-json/performant-headless/v1/connection/test' ],
 		[ 'GET', '/wp-json/performant-headless/v1/status' ],
+		[ 'POST', '/wp-json/performant-headless/v1/changes' ],
+		[ 'POST', '/wp-json/performant-headless/v1/changes/retry' ],
 	];
 
 	test( 'refuse anonymous users', async ( { browser, baseURL } ) => {

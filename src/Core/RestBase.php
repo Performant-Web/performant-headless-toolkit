@@ -44,10 +44,10 @@ abstract class RestBase {
 	/**
 	 * Register an admin route.
 	 *
-	 * @param string                               $path     Path under the namespace, starting with /.
-	 * @param string                               $methods  HTTP method.
-	 * @param callable                             $callback Handler.
-	 * @param array<string, array<string, string>> $args     Argument schemas.
+	 * @param string                              $path     Path under the namespace, starting with /.
+	 * @param string                              $methods  HTTP method.
+	 * @param callable                            $callback Handler.
+	 * @param array<string, array<string, mixed>> $args     Argument schemas.
 	 */
 	protected function admin_route( string $path, string $methods, callable $callback, array $args = array() ): void {
 		register_rest_route(
