@@ -1,0 +1,305 @@
+<?php
+/**
+ * Covers Changes\Watcher (SPEC §8 F3 "What is watched", "Storing").
+ *
+ * @package Performant\HeadlessToolkit
+ */
+
+namespace Performant\HeadlessToolkit\Tests\Changes;
+
+use Performant\HeadlessToolkit\Changes\Resolver;
+use Performant\HeadlessToolkit\Changes\Watcher;
+use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Lifecycle;
+use Performant\HeadlessToolkit\Secret;
+use WP_UnitTestCase;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- the changes table.
+
+/**
+ * Runs the hooks, then Watcher::flush(), and reads the changes table.
+ */
+class WatcherTest extends WP_UnitTestCase {
+
+	/**
+	 * The changes table.
+	 *
+	 * @var string
+	 */
+	private string $table = '';
+
+	/**
+	 * The watcher under test.
+	 *
+	 * @var Watcher
+	 */
+	private Watcher $watcher;
+
+	public function set_up() {
+		global $wpdb;
+		// DDL commits the suite's transaction, so make the table before it starts (and never drop it here).
+		Lifecycle::ensure();
+		parent::set_up();
+		$this->table = $wpdb->prefix . 'perfheadless_changes';
+		$wpdb->query( "DELETE FROM {$this->table}" );
+		$this->set_permalink_structure( '/%postname%/' );
+		create_initial_taxonomies();
+		update_option( 'show_on_front', 'posts' );
+		update_option( 'page_for_posts', 0 );
+		Resolver::flush();
+		$this->connect( true );
+		$this->watcher = new Watcher();
+		$this->watcher->register();
+	}
+
+	public function tear_down() {
+		Resolver::flush();
+		parent::tear_down();
+	}
+
+	private function connect( bool $refresh ): void {
+		( new Secret() )->store( str_repeat( 'k', 40 ) );
+		Settings::update(
+			array(
+				'frontend_url' => 'https://front.example',
+				'refresh_on'   => $refresh,
+			)
+		);
+	}
+
+	private function rows(): array {
+		global $wpdb;
+		return $wpdb->get_results( "SELECT * FROM {$this->table} ORDER BY id", ARRAY_A );
+	}
+
+	private function flush(): array {
+		$this->watcher->flush();
+		return $this->rows();
+	}
+
+	private function paths( array $row ): array {
+		return json_decode( $row['paths'], true );
+	}
+
+	private function published( string $slug = 'hello', array $args = array() ): int {
+		$id = self::factory()->post->create( array_merge( array( 'post_name' => $slug ), $args ) );
+		$this->flush();
+		$this->clear();
+		return $id;
+	}
+
+	private function clear(): void {
+		global $wpdb;
+		$wpdb->query( "DELETE FROM {$this->table}" );
+		$this->watcher = new Watcher();
+		$this->watcher->register();
+	}
+
+	public function test_refresh_off_writes_nothing() {
+		$this->connect( false );
+		self::factory()->post->create( array( 'post_name' => 'hello' ) );
+		$this->assertSame( array(), $this->flush() );
+	}
+
+	public function test_publishing_writes_one_queued_change_with_resolvers_lists() {
+		$cat  = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$id   = self::factory()->post->create(
+			array(
+				'post_name'     => 'hello',
+				'post_category' => array( $cat ),
+			)
+		);
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'queued', $rows[0]['state'] );
+		$this->assertSame( 'publish', $rows[0]['reason'] );
+		$this->assertSame( array( '/hello/', '/', '/category/news/' ), $this->paths( $rows[0] ) );
+		$this->assertSame( array( 'post-' . $id, 'type-post', 'term-' . $cat ), json_decode( $rows[0]['tags'], true ) );
+	}
+
+	public function test_slug_change_writes_both_paths_and_one_pair() {
+		$id = $this->published();
+		wp_update_post(
+			array(
+				'ID'        => $id,
+				'post_name' => 'hello-world',
+			)
+		);
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'update', $rows[0]['reason'] );
+		$this->assertSame( array( '/hello-world/', '/hello/' ), array_slice( $this->paths( $rows[0] ), 0, 2 ) );
+		$this->assertSame( array( array( $id, '/hello/', '/hello-world/' ) ), $this->watcher->path_changes() );
+	}
+
+	public function test_category_in_permalink_moves_from_wp_update_post_and_rest() {
+		$this->set_permalink_structure( '/%category%/%postname%/' );
+		$a  = self::factory()->category->create( array( 'slug' => 'aaa' ) );
+		$b  = self::factory()->category->create( array( 'slug' => 'bbb' ) );
+		$id = $this->published( 'hello', array( 'post_category' => array( $a ) ) );
+
+		wp_update_post(
+			array(
+				'ID'            => $id,
+				'post_category' => array( $b ),
+			)
+		);
+		$rows = $this->flush();
+		$this->assertSame( array( '/bbb/hello/', '/aaa/hello/' ), array_slice( $this->paths( $rows[0] ), 0, 2 ) );
+		$this->assertSame( array( array( $id, '/aaa/hello/', '/bbb/hello/' ) ), $this->watcher->path_changes() );
+
+		$this->clear();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$request = new \WP_REST_Request( 'POST', '/wp/v2/posts/' . $id );
+		$request->set_body_params( array( 'categories' => array( $a ) ) );
+		rest_get_server()->dispatch( $request );
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( array( '/aaa/hello/', '/bbb/hello/' ), array_slice( $this->paths( $rows[0] ), 0, 2 ) );
+		$this->assertCount( 1, $this->watcher->path_changes() );
+	}
+
+	public function test_nothing_public_writes_nothing() {
+		self::factory()->post->create( array( 'post_status' => 'draft' ) );
+		self::factory()->post->create( array( 'post_status' => 'private' ) );
+		register_post_type(
+			'secret',
+			array(
+				'public'             => false,
+				'publicly_queryable' => true,
+			)
+		);
+		Resolver::flush();
+		self::factory()->post->create( array( 'post_type' => 'secret' ) );
+		$id = $this->published();
+		wp_save_post_revision( $id );
+		wp_create_post_autosave(
+			array(
+				'post_ID'      => $id,
+				'post_type'    => 'post',
+				'post_title'   => 'x',
+				'post_content' => 'y',
+			)
+		);
+		$this->assertSame( array(), $this->flush() );
+	}
+
+	public function test_a_page_is_published_as_a_post_is() {
+		self::factory()->post->create(
+			array(
+				'post_type' => 'page',
+				'post_name' => 'about',
+			)
+		);
+		$rows = $this->flush();
+		$this->assertSame( 'publish', $rows[0]['reason'] );
+		$this->assertSame( '/about/', $this->paths( $rows[0] )[0] );
+	}
+
+	public function test_trash_and_delete_use_the_path_before() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$a   = $this->published( 'one' );
+		wp_trash_post( $a );
+		$rows = $this->flush();
+		$this->assertSame( 'unpublish', $rows[0]['reason'] );
+		$this->assertSame( '/one/', $this->paths( $rows[0] )[0] );
+
+		$this->clear();
+		$b = $this->published( 'two', array( 'post_category' => array( $cat ) ) );
+		wp_delete_post( $b, true );
+		$rows = $this->flush();
+		$this->assertSame( 'delete', $rows[0]['reason'] );
+		$this->assertSame( '/two/', $this->paths( $rows[0] )[0] );
+		$this->assertContains( '/category/news/', $this->paths( $rows[0] ) );
+		$this->assertContains( 'term-' . $cat, json_decode( $rows[0]['tags'], true ) );
+	}
+
+	public function test_term_rename_and_delete() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		wp_update_term( $cat, 'category', array( 'name' => 'News!' ) );
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'term', $rows[0]['reason'] );
+		$this->assertSame( array( '/category/news/' ), $this->paths( $rows[0] ) );
+
+		$this->clear();
+		wp_delete_term( $cat, 'category' );
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( array( '/category/news/' ), $this->paths( $rows[0] ) );
+	}
+
+	public function test_a_term_removed_in_the_same_request_is_added() {
+		$cat   = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$other = self::factory()->category->create( array( 'slug' => 'other' ) );
+		$id    = $this->published( 'hello', array( 'post_category' => array( $cat, $other ) ) );
+		wp_set_post_categories( $id, array( $other ) );
+		wp_update_post(
+			array(
+				'ID'         => $id,
+				'post_title' => 'New',
+			)
+		);
+		$rows = $this->flush();
+		$this->assertContains( '/category/news/', $this->paths( $rows[0] ) );
+		$this->assertContains( 'term-' . $cat, json_decode( $rows[0]['tags'], true ) );
+	}
+
+	public function test_three_saves_one_change_and_scheduled_going_live() {
+		$id = $this->published();
+		for ( $i = 0; $i < 3; $i++ ) {
+			wp_update_post(
+				array(
+					'ID'         => $id,
+					'post_title' => 'T' . $i,
+				)
+			);
+		}
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'update', $rows[0]['reason'] );
+
+		$this->clear();
+		$future = self::factory()->post->create(
+			array(
+				'post_name'   => 'later',
+				'post_status' => 'future',
+				'post_date'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
+			)
+		);
+		$this->assertSame( array(), $this->flush() );
+		wp_publish_post( $future );
+		$rows = $this->flush();
+		$this->assertSame( 'publish', $rows[0]['reason'] );
+	}
+
+	public function test_plain_permalinks_add_no_hook() {
+		$this->set_permalink_structure( '' );
+		remove_all_actions( 'pre_post_update' );
+		remove_all_actions( 'shutdown' );
+		( new Watcher() )->register();
+		$this->assertFalse( has_action( 'pre_post_update' ) );
+		$this->assertFalse( has_action( 'shutdown' ) );
+	}
+
+	public function test_a_save_runs_no_query_on_our_tables() {
+		$id   = $this->published();
+		$seen = array();
+		add_filter(
+			'query',
+			function ( $sql ) use ( &$seen ) {
+				if ( false !== strpos( $sql, 'perfheadless_' ) ) {
+					$seen[] = $sql;
+				}
+				return $sql;
+			}
+		);
+		wp_update_post(
+			array(
+				'ID'         => $id,
+				'post_title' => 'Changed',
+			)
+		);
+		$this->assertSame( array(), $seen );
+	}
+}
