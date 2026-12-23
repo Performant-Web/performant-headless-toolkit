@@ -1,0 +1,441 @@
+<?php
+/**
+ * WP-CLI: status, test, refresh, list and retry (SPEC F6).
+ *
+ * @package Performant\HeadlessToolkit
+ */
+
+namespace Performant\HeadlessToolkit;
+
+use Performant\HeadlessToolkit\Changes\Outbox;
+use Performant\HeadlessToolkit\Changes\Resolver;
+use Performant\HeadlessToolkit\Changes\Sender;
+use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Jobs\SendJob;
+use WP_CLI;
+
+/**
+ * Each subcommand is a thin wrapper over a run_* method that calls the same code as the REST routes. The shell
+ * user counts as the owner, so there is no capability check (SPEC F6, Must never 5). Nothing prints the secret.
+ */
+final class Cli {
+
+	private const STATES  = array( 'queued', 'sending', 'sent', 'waiting', 'failed', 'cancelled' );
+	private const FORMATS = array( 'table', 'json', 'csv' );
+	private const COLUMNS = array( 'id', 'created', 'reason', 'object', 'paths', 'tags', 'state', 'code', 'attempts', 'sent' );
+
+	/**
+	 * Most batches one `retry` sends: the table holds 5,000 rows, so this is never the limit in practice.
+	 */
+	private const MAX_BATCHES = 100;
+
+	/**
+	 * The connection.
+	 *
+	 * @var Connection
+	 */
+	private Connection $connection;
+
+	/**
+	 * The secret store.
+	 *
+	 * @var Secret
+	 */
+	private Secret $secret;
+
+	/**
+	 * Build with the defaults; tests pass their own.
+	 *
+	 * @param Connection|null $connection The connection.
+	 * @param Secret|null     $secret     The secret store.
+	 */
+	public function __construct( ?Connection $connection = null, ?Secret $secret = null ) {
+		$this->secret     = $secret ?? new Secret();
+		$this->connection = $connection ?? new Connection( $this->secret );
+	}
+
+	/**
+	 * Show the connection, the switches and the change counts.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless status
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function status( $args = array(), $assoc = array() ): void {
+		$this->finish( $this->run_status( (array) $args, (array) $assoc ) );
+	}
+
+	/**
+	 * Call the frontend's revalidate and preview routes once each.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless test
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function test( $args = array(), $assoc = array() ): void {
+		$this->finish( $this->run_test( (array) $args, (array) $assoc ) );
+	}
+
+	/**
+	 * Tell the frontend to refresh paths or tags now.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [<path>...]
+	 * : Paths to refresh, each starting with a slash. 25 at most.
+	 *
+	 * [--tag=<tag>]
+	 * : A cache tag to refresh. May be repeated.
+	 *
+	 * [--all]
+	 * : Refresh everything.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless refresh /hello/ --tag=post-12
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function refresh( $args = array(), $assoc = array() ): void {
+		$this->finish( $this->run_refresh( (array) $args, (array) $assoc ) );
+	}
+
+	/**
+	 * List changes, newest first.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--state=<state>]
+	 * : queued, sending, sent, waiting, failed or cancelled.
+	 *
+	 * [--format=<format>]
+	 * : table, json or csv.
+	 * ---
+	 * default: table
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless list --state=failed --format=csv
+	 *
+	 * @subcommand list
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function list_( $args = array(), $assoc = array() ): void {
+		$result = $this->run_list( (array) $args, (array) $assoc );
+		if ( 0 === $result['code'] && 'table' === ( $assoc['format'] ?? 'table' ) && $result['rows'] ) {
+			\WP_CLI\Utils\format_items( 'table', $result['rows'], self::COLUMNS );
+			WP_CLI::halt( 0 );
+		}
+		$this->finish( $result );
+	}
+
+	/**
+	 * Send the failed and waiting changes again.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless retry
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function retry( $args = array(), $assoc = array() ): void {
+		$this->finish( $this->run_retry( (array) $args, (array) $assoc ) );
+	}
+
+	/**
+	 * The status lines; always exit 0.
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 * @return array{code: int, lines: string[]}
+	 */
+	public function run_status( array $args, array $assoc ): array {
+		unset( $args, $assoc );
+		$header = ( new Status( $this->connection ) )->header()['text'];
+		if ( ! Lifecycle::ensure() ) {
+			return $this->result( 0, array( $header ) );
+		}
+		$settings = Settings::get();
+		$parts    = wp_parse_url( (string) $settings['frontend_url'] );
+		$host     = is_array( $parts ) && isset( $parts['host'] ) ? $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) : '';
+		$flag     = static fn( string $key ): string => $settings[ $key ] ? 'on' : 'off';
+		$counts   = array();
+		foreach ( ( new Outbox() )->counts() as $state => $n ) {
+			$counts[] = $state . ' ' . $n;
+		}
+		$call = Settings::state()['last_call'];
+
+		return $this->result(
+			0,
+			array(
+				'Connection: ' . ( $this->connection->is_connected() && '' !== $host ? $host : 'not connected' ),
+				sprintf( 'Switches: preview %s, refresh %s, redirects %s, visitors %s', $flag( 'preview_on' ), $flag( 'refresh_on' ), $flag( 'redirects_on' ), $flag( 'public_redirect_on' ) ),
+				'Changes: ' . implode( ', ', $counts ),
+				is_array( $call ) && isset( $call['kind'] ) ? sprintf( 'Last call: %s %d at %s', $call['kind'], (int) ( $call['code'] ?? 0 ), wp_date( 'Y-m-d H:i:s', (int) ( $call['time'] ?? 0 ) ) ) : 'Last call: none',
+				$header,
+			)
+		);
+	}
+
+	/**
+	 * The two test calls, one line each; exit 0 when both answered as expected.
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 * @return array{code: int, lines: string[]}
+	 */
+	public function run_test( array $args, array $assoc ): array {
+		unset( $args, $assoc );
+		Lifecycle::ensure();
+		$checked = ( new ConnectionCheck( $this->connection, $this->secret ) )->run();
+		if ( is_wp_error( $checked ) ) {
+			return $this->result( 1, array( ( new Status( $this->connection ) )->header()['text'] ) );
+		}
+
+		return $this->result( $checked[0]['ok'] && $checked[1]['ok'] ? 0 : 1, array_column( $checked, 'line' ) );
+	}
+
+	/**
+	 * A hand-made refresh, in the same order as POST /changes.
+	 *
+	 * @param string[]             $args  Paths.
+	 * @param array<string, mixed> $assoc Flags: tag, all.
+	 * @return array{code: int, lines: string[]}
+	 */
+	public function run_refresh( array $args, array $assoc ): array {
+		$refused = $this->refusal();
+		if ( $refused ) {
+			return $refused;
+		}
+		$all   = isset( $assoc['all'] );
+		$lists = Resolver::manual( $args, (array) ( $assoc['tag'] ?? array() ), $all );
+		if ( is_wp_error( $lists ) ) {
+			return $this->result( 2, array( $lists->get_error_message() ) );
+		}
+		$outbox = new Outbox();
+		$id     = $outbox->add_manual( $lists['paths'], $lists['tags'], $all );
+		$sent   = $id ? ( new Sender( $this->connection, $this->secret, $outbox ) )->send_change( $id, 10 ) : null;
+		$row    = $sent ? $sent['row'] : null;
+		if ( ! $row ) {
+			return $this->result( 1, array( ( new Status( $this->connection ) )->header()['text'] ) );
+		}
+		if ( 'waiting' === $row['state'] ) {
+			SendJob::for_site()->ensure();
+		}
+
+		return $this->result( 'sent' === $row['state'] ? 0 : 1, array( $this->change_line( $row ) ) );
+	}
+
+	/**
+	 * The changes as rows; `lines` holds csv or json output, `rows` the table's.
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags: state, format.
+	 * @return array{code: int, lines: string[], rows: array<int, array<string, string>>}
+	 */
+	public function run_list( array $args, array $assoc ): array {
+		unset( $args );
+		$state  = $assoc['state'] ?? null;
+		$format = (string) ( $assoc['format'] ?? 'table' );
+		$out    = array(
+			'code'  => 0,
+			'lines' => array(),
+			'rows'  => array(),
+		);
+		if ( ! Lifecycle::ensure() ) {
+			return array_merge( $out, $this->result( 1, array( ( new Status( $this->connection ) )->header()['text'] ) ) );
+		}
+		if ( null !== $state && ! in_array( $state, self::STATES, true ) ) {
+			return array_merge( $out, $this->result( 2, array( 'Unknown state ' . $state . '.' ) ) );
+		}
+		if ( ! in_array( $format, self::FORMATS, true ) ) {
+			return array_merge( $out, $this->result( 2, array( 'Unknown format ' . $format . '.' ) ) );
+		}
+		$out['rows'] = $this->rows( $state );
+		if ( 'json' === $format ) {
+			$out['lines'] = array( (string) wp_json_encode( $out['rows'] ) );
+		} elseif ( 'csv' === $format ) {
+			$out['lines'] = explode( "\n", rtrim( $this->csv( $out['rows'] ), "\n" ) );
+		} elseif ( ! $out['rows'] ) {
+			$out['lines'] = array( 'No changes.' );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Failed and waiting changes back to queued, then sent in batches here.
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 * @return array{code: int, lines: string[]}
+	 */
+	public function run_retry( array $args, array $assoc ): array {
+		unset( $args, $assoc );
+		$refused = $this->refusal();
+		if ( $refused ) {
+			return $refused;
+		}
+		$outbox = new Outbox();
+		$outbox->retry_unsent_and_failed();
+		$sender = new Sender( $this->connection, $this->secret, $outbox );
+		$lines  = array();
+		$code   = 0;
+		for ( $i = 0; $i < self::MAX_BATCHES; $i++ ) {
+			$batch = $sender->send_batch( 10 );
+			if ( ! $batch['ids'] ) {
+				break;
+			}
+			$row     = $outbox->find( $batch['ids'][0] );
+			$lines[] = 'ok' === $batch['kind']
+				? sprintf( 'Sent %d changes (%d, %d ms)', count( $batch['ids'] ), $batch['code'], (int) ( $row['ms'] ?? 0 ) )
+				: sprintf( 'Stopped: %s (%d) %s', (string) $batch['kind'], $batch['code'], (string) ( $row['detail'] ?? '' ) );
+			if ( 'ok' !== $batch['kind'] ) {
+				$code = 1;
+				break;
+			}
+		}
+		if ( $outbox->has_unsent() ) {
+			SendJob::for_site()->ensure();
+		}
+
+		return $this->result( $code, $lines ? $lines : array( 'Nothing to retry.' ) );
+	}
+
+	/**
+	 * The exit 1 for a missing table, an unconnected site or refresh off; null when clear to go.
+	 *
+	 * @return array{code: int, lines: string[]}|null
+	 */
+	private function refusal(): ?array {
+		if ( ! Lifecycle::ensure() ) {
+			return $this->result( 1, array( ( new Status( $this->connection ) )->header()['text'] ) );
+		}
+		if ( ! $this->connection->is_connected() ) {
+			return $this->result( 1, array( __( 'Connect a frontend first.', 'performant-headless-toolkit' ) ) );
+		}
+		if ( ! $this->connection->is_active( 'refresh' ) ) {
+			return $this->result( 1, array( __( "Switch on 'Tell the frontend when content changes' on the Connection tab.", 'performant-headless-toolkit' ) ) );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Every row of a state, newest first, read 500 at a time (the table holds 5,000 at most).
+	 *
+	 * @param string|null $state A state, or null for all.
+	 * @return array<int, array<string, string>>
+	 */
+	private function rows( ?string $state ): array {
+		$outbox = new Outbox();
+		$rows   = array();
+		for ( $page = 1; $page <= 10; $page++ ) {
+			$got = $outbox->page( $state, $page, 500 );
+			foreach ( $got['rows'] as $row ) {
+				$rows[] = $this->flatten( $row );
+			}
+			if ( count( $rows ) >= $got['total'] || ! $got['rows'] ) {
+				break;
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * One row as the ten columns, all strings.
+	 *
+	 * @param array<string, mixed> $row A decoded row.
+	 * @return array<string, string>
+	 */
+	private function flatten( array $row ): array {
+		$none = null === $row['code'];
+
+		return array(
+			'id'       => (string) $row['id'],
+			'created'  => (string) $row['created'],
+			'reason'   => (string) $row['reason'],
+			'object'   => 'none' === $row['object_type'] ? '' : $row['object_type'] . ':' . $row['object_id'],
+			'paths'    => implode( ' ', $row['paths'] ),
+			'tags'     => implode( ' ', $row['tags'] ),
+			'state'    => (string) $row['state'],
+			'code'     => $none ? '' : (string) $row['code'],
+			'attempts' => (string) $row['attempts'],
+			'sent'     => (string) ( $row['sent'] ?? '' ),
+		);
+	}
+
+	/**
+	 * Rows as csv, header first.
+	 *
+	 * @param array<int, array<string, string>> $rows Rows.
+	 */
+	private function csv( array $rows ): string {
+		$handle = fopen( 'php://temp', 'w+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream, so fputcsv() does the quoting.
+		if ( false === $handle ) {
+			return '';
+		}
+		fputcsv( $handle, self::COLUMNS, ',', '"', '\\' );
+		foreach ( $rows as $row ) {
+			fputcsv( $handle, array_values( $row ), ',', '"', '\\' );
+		}
+		rewind( $handle );
+		$text = (string) stream_get_contents( $handle );
+		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- see above.
+
+		return $text;
+	}
+
+	/**
+	 * "Change 5: failed, No revalidate route… (404, 12 ms)".
+	 *
+	 * @param array<string, mixed> $row The change.
+	 */
+	private function change_line( array $row ): string {
+		$detail = '' === (string) $row['detail'] ? '' : ', ' . $row['detail'];
+
+		return sprintf( 'Change %d: %s%s (%s, %d ms)', $row['id'], $row['state'], $detail, null === $row['code'] ? 'no answer' : $row['code'], (int) $row['ms'] );
+	}
+
+	/**
+	 * A result.
+	 *
+	 * @param int      $code  Exit code.
+	 * @param string[] $lines Lines to print.
+	 * @return array{code: int, lines: string[]}
+	 */
+	private function result( int $code, array $lines ): array {
+		return array(
+			'code'  => $code,
+			'lines' => $lines,
+		);
+	}
+
+	/**
+	 * Print the lines (as warnings when the command failed) and exit.
+	 *
+	 * @param array{code: int, lines: string[]} $result A run_* result.
+	 */
+	private function finish( array $result ): void {
+		foreach ( $result['lines'] as $line ) {
+			if ( 0 === $result['code'] ) {
+				WP_CLI::line( $line );
+			} else {
+				WP_CLI::warning( $line );
+			}
+		}
+		WP_CLI::halt( $result['code'] );
+	}
+}
