@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit\Tests;
 
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use WP_UnitTestCase;
 
@@ -30,6 +31,10 @@ class ConnectionTest extends WP_UnitTestCase {
 
 	public function set_up() {
 		parent::set_up();
+		// Real tables, not the suite's temporary ones: Lifecycle::ensure() checks SHOW TABLES.
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		$this->drop_tables();
 		delete_option( Secret::OPTION );
 		delete_option( Settings::OPTION );
 		delete_option( Settings::STATE_OPTION );
@@ -39,6 +44,34 @@ class ConnectionTest extends WP_UnitTestCase {
 			function () {
 				$this->fail( 'A request was made.' );
 			}
+		);
+	}
+
+	public function tear_down() {
+		$this->drop_tables();
+		parent::tear_down();
+	}
+
+	private function drop_tables(): void {
+		global $wpdb;
+		foreach ( Lifecycle::TABLES as $name ) {
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . $name );
+		}
+		delete_option( Lifecycle::VERSION_OPTION );
+	}
+
+	private function unsent_row( string $state ): void {
+		global $wpdb;
+		$wpdb->insert(
+			$wpdb->prefix . 'perfheadless_changes',
+			array(
+				'created'     => '2026-01-01 00:00:00',
+				'reason'      => 'save',
+				'object_type' => 'post',
+				'paths'       => '[]',
+				'tags'        => '[]',
+				'state'       => $state,
+			)
 		);
 	}
 
@@ -180,10 +213,9 @@ class ConnectionTest extends WP_UnitTestCase {
 	public function test_disconnect_cancels_unsent_changes_and_makes_no_request() {
 		global $wpdb;
 		$table = $wpdb->prefix . 'perfheadless_changes';
-		$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
-		$wpdb->query( "CREATE TABLE {$table} ( id bigint unsigned NOT NULL AUTO_INCREMENT, state varchar(10) NOT NULL, PRIMARY KEY (id) )" );
+		Lifecycle::ensure();
 		foreach ( array( 'waiting', 'waiting', 'sent' ) as $state ) {
-			$wpdb->insert( $table, array( 'state' => $state ) );
+			$this->unsent_row( $state );
 		}
 
 		$c = $this->connection();
@@ -205,5 +237,25 @@ class ConnectionTest extends WP_UnitTestCase {
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . 'perfheadless_changes' );
 		$this->connection()->disconnect();
 		$this->assertSame( '', Settings::get()['frontend_url'] );
+	}
+
+	public function test_turning_refresh_off_cancels_unsent_changes_and_leaving_it_on_does_not() {
+		global $wpdb;
+		$table = $wpdb->prefix . 'perfheadless_changes';
+		$c     = $this->connection();
+		$c->save( $this->form( array( 'refresh_on' => true ) ) );
+		Lifecycle::ensure();
+		$wpdb->query( "DELETE FROM {$table}" );
+		$this->unsent_row( 'waiting' );
+
+		$both = array(
+			'refresh_on' => true,
+			'preview_on' => true,
+		);
+		$c->save( $this->form( $both ) );
+		$this->assertSame( 'waiting', $wpdb->get_var( "SELECT state FROM {$table}" ) );
+
+		$c->save( $this->form( array( 'refresh_on' => false ) ) );
+		$this->assertSame( 'cancelled', $wpdb->get_var( "SELECT state FROM {$table}" ) );
 	}
 }
