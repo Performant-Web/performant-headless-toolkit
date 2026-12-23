@@ -296,6 +296,24 @@ class WatcherTest extends WP_UnitTestCase {
 		$this->assertFalse( has_action( 'shutdown' ) );
 	}
 
+	public function test_a_second_flush_gives_the_store_the_same_move_only_once() {
+		global $wpdb;
+		$redirects = Lifecycle::table( 'perfheadless_redirects' );
+		$id        = $this->published( 'hello' );
+		wp_update_post(
+			array(
+				'ID'        => $id,
+				'post_name' => 'renamed',
+			)
+		);
+		$this->flush();
+		$this->assertSame( 1, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$redirects}" ) );
+		// Store must not see the move again: a row removed by hand stays removed.
+		$wpdb->query( "DELETE FROM {$redirects}" );
+		$this->flush();
+		$this->assertSame( 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$redirects}" ) );
+	}
+
 	public function test_a_save_runs_no_query_on_our_tables() {
 		$id   = $this->published();
 		$seen = array();

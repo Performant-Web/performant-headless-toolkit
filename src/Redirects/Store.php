@@ -79,15 +79,31 @@ final class Store {
 	 * @param string $moved_to     New path.
 	 */
 	private function record_move( int $post_id, string $moved_from, string $moved_to ): bool {
-		global $wpdb;
 		if ( '' === $moved_to || '' === $moved_from ) {
 			return false;
 		}
+		$changed = $this->make_room( $moved_from, $moved_to );
+		$from    = self::source( $moved_from );
+		if ( '' === $from ) {
+			return $changed;
+		}
+
+		return $this->upsert_auto( $post_id, $moved_from, $moved_to, $from ) || $changed;
+	}
+
+	/**
+	 * Steps 1 and 2 of a move: drop the row the new path's address already has, then point every
+	 * row that went to the old path at the new one. True when a row changed.
+	 *
+	 * @param string $moved_from Old path.
+	 * @param string $moved_to   New path.
+	 */
+	private function make_room( string $moved_from, string $moved_to ): bool {
+		global $wpdb;
 		$table = Lifecycle::table( 'perfheadless_redirects' );
-		$from  = self::source( $moved_from );
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- our own table.
-		$changed = (int) $wpdb->delete( $table, array( 'source_hash' => md5( self::source( $moved_to ) ) ) ) > 0;
+		$deleted = (int) $wpdb->delete( $table, array( 'source_hash' => md5( self::source( $moved_to ) ) ) );
 		$moved   = $wpdb->update(
 			$table,
 			array(
@@ -96,10 +112,24 @@ final class Store {
 			),
 			array( 'destination_hash' => self::destination_hash( $moved_from ) )
 		);
-		$changed = $changed || ( is_int( $moved ) && $moved > 0 );
-		if ( '' === $from ) {
-			return $changed;
-		}
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery
+
+		return $deleted > 0 || ( is_int( $moved ) && $moved > 0 );
+	}
+
+	/**
+	 * Step 3 of a move: the old path becomes an automatic row, unless the cap is reached.
+	 * False when it was refused (and the warning recorded).
+	 *
+	 * @param int    $post_id    Post id.
+	 * @param string $moved_from Old path.
+	 * @param string $moved_to   New path.
+	 * @param string $from       The old path, normalised.
+	 */
+	private function upsert_auto( int $post_id, string $moved_from, string $moved_to, string $from ): bool {
+		global $wpdb;
+		$table = Lifecycle::table( 'perfheadless_redirects' );
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- our own table.
 		$id = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE source_hash = %s', $table, md5( $from ) ) );
 		if ( ! $id && $this->count() >= self::cap() ) {
 			Events::record(
@@ -111,7 +141,7 @@ final class Store {
 				'warning',
 				'Redirect not added: the redirect limit is reached.'
 			);
-			return $changed;
+			return false;
 		}
 		$row = array(
 			'source_hash'      => md5( $from ),
