@@ -23,7 +23,7 @@ Only after you press Test connection, this plugin makes two requests to the fron
 
 = Why did my change reach the frontend a few minutes late? =
 
-Changes are sent by a background job, so saving never waits for your frontend. On a site with Action Scheduler the job starts within about a minute. Without it, WordPress's own scheduler starts it on the next page request, so a quiet site can wait until someone visits. If `DISABLE_WP_CRON` is set, the job waits for your server's own cron, which often runs once a minute and sometimes every few minutes.
+Changes are sent by a background job, so saving never waits for your frontend. The job is queued at once and starts when your site's scheduler next runs, which can be a minute or more. Without Action Scheduler, WordPress's own scheduler starts it on the next page request, so a quiet site can wait until someone visits. If `DISABLE_WP_CRON` is set, the job waits for your server's own cron.
 
 == Changelog ==
 
