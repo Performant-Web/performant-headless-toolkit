@@ -54,7 +54,7 @@ final class Status {
 	public function header(): array {
 		$state = Settings::state();
 
-		if ( null !== $state['table_error'] && '' !== $state['table_error'] ) {
+		if ( ! Lifecycle::is_cleaned() && null !== $state['table_error'] && '' !== $state['table_error'] ) {
 			/* translators: %s: the database error. */
 			return $this->line( 'red', sprintf( __( "The plugin's tables could not be created: %s", 'performant-headless-toolkit' ), $state['table_error'] ), '', 'tables' );
 		}

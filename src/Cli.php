@@ -202,6 +202,25 @@ final class Cli {
 	}
 
 	/**
+	 * Remove the plugin's data from every site of a network, 100 sites at a time. Each site's Keep data is honoured.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--network]
+	 * : Required. Run for every site of the network.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp performant-headless cleanup --network
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 */
+	public function cleanup( $args = array(), $assoc = array() ): void {
+		$this->finish( $this->run_cleanup( (array) $args, (array) $assoc ) );
+	}
+
+	/**
 	 * The status lines; always exit 0.
 	 *
 	 * @param string[]             $args  Positional arguments.
@@ -320,6 +339,33 @@ final class Cli {
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Cleanup of a whole network: refused without --network and on a single site.
+	 *
+	 * @param string[]             $args  Positional arguments.
+	 * @param array<string, mixed> $assoc Flags.
+	 * @return array{code: int, lines: string[]}
+	 */
+	public function run_cleanup( array $args, array $assoc ): array {
+		if ( empty( $assoc['network'] ) ) {
+			return $this->result( 2, array( __( "Add --network to remove the plugin's data from every site of this network.", 'performant-headless-toolkit' ) ) );
+		}
+		if ( ! is_multisite() ) {
+			return $this->result( 2, array( __( 'cleanup --network is for a multisite network. On a single site, delete the plugin from the Plugins screen.', 'performant-headless-toolkit' ) ) );
+		}
+		$lines = array();
+		$count = Lifecycle::cleanup_network(
+			static function ( int $first, int $last ) use ( &$lines ): void {
+				/* translators: 1: first site number, 2: last site number. */
+				$lines[] = sprintf( __( 'Cleaned sites %1$d–%2$d.', 'performant-headless-toolkit' ), $first, $last );
+			}
+		);
+		/* translators: %d: number of sites. */
+		$lines[] = sprintf( _n( "Removed the plugin's data from %d site. Delete the plugin, or activate it again to start over.", "Removed the plugin's data from %d sites. Delete the plugin, or activate it again to start over.", $count, 'performant-headless-toolkit' ), $count );
+
+		return $this->result( 0, $lines );
 	}
 
 	/**

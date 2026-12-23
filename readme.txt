@@ -25,6 +25,10 @@ Only after you press Test connection, this plugin makes two requests to the fron
 
 Changes are sent by a background job, so saving never waits for your frontend. The job is queued at once and starts when your site's scheduler next runs, which can be a minute or more. Without Action Scheduler, WordPress's own scheduler starts it on the next page request, so a quiet site can wait until someone visits. If `DISABLE_WP_CRON` is set, the job waits for your server's own cron.
 
+= Uninstalling on a large network =
+
+Deleting the plugin from a network removes each site's data in one request, which can be too much for a very large network. Run `wp performant-headless cleanup --network` first: it does for each site what uninstall does (a site with "Keep data" keeps its tables), 100 sites at a time. Until you delete the plugin or activate it again, the plugin does nothing on the network and its screen shows one line saying the data was removed.
+
 == Changelog ==
 
 = 0.1.0 =
@@ -33,6 +37,7 @@ Changes are sent by a background job, so saving never waits for your frontend. T
 * Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
 * Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs.
 * A save never waits for the frontend: after the response has gone the changes are sent in that same request, and where the response cannot be ended early (or on a bulk import or a very large save) the background job sends them.
+* WP-CLI: `performant-headless cleanup --network` removes the plugin's data from every site of a network.
 * Tools → Headless Toolkit has an Activity tab: the changes newest first, 50 a page, filtered by state; it opens first once the site is connected.
 * Tools → Headless Toolkit has a Redirects tab: the redirects newest first, 50 a page, searchable by source, with Delete and a form to add one (works without JavaScript).
 * With "Send visitors to the frontend" on, a visitor of the WordPress address is sent to the same page on your frontend (302). Editors, feeds, robots.txt, sitemaps, files, wp-admin, and non-page requests stay on WordPress; filters `perfheadless_public_redirect` and `perfheadless_public_redirect_status` adjust it.

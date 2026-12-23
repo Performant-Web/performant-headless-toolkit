@@ -244,4 +244,15 @@ class ScreenTest extends LabTestCase {
 		$this->assertLessThanOrEqual( 8, $used );
 		$this->drop_rows();
 	}
+
+	public function test_a_cleaned_network_shows_one_line_and_no_tabs(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Runs in the multisite suite.' );
+		}
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		$html = $this->html( new Screen() );
+		delete_site_option( Lifecycle::CLEANED_OPTION );
+		$this->assertStringContainsString( 'data was removed from this network.', $html );
+		$this->assertStringNotContainsString( 'nav-tab', $html );
+	}
 }

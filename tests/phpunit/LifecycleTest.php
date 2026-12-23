@@ -281,6 +281,55 @@ class LifecycleTest extends WP_UnitTestCase {
 		wp_schedule_event( time(), 'daily', 'perfheadless_job_cleanup' );
 	}
 
+	/**
+	 * Cleanup over three sites, one keeping its data; then the network reads as cleaned.
+	 *
+	 * @group multisite
+	 */
+	public function test_cleanup_network_honours_keep_data_and_marks_the_network_cleaned() {
+		$this->skip_without_multisite();
+		$sites = array( get_current_blog_id(), $this->new_site(), $this->new_site() );
+		foreach ( $sites as $site ) {
+			switch_to_blog( $site );
+			$this->store_everything();
+			restore_current_blog();
+		}
+		switch_to_blog( $sites[1] );
+		update_option( Lifecycle::KEEP_DATA_OPTION, '1', false );
+		restore_current_blog();
+
+		$result = ( new \Performant\HeadlessToolkit\Cli() )->run_cleanup( array(), array( 'network' => true ) );
+		$this->assertSame( 0, $result['code'] );
+		$this->assertTrue( (bool) get_site_option( Lifecycle::CLEANED_OPTION ) );
+		foreach ( $sites as $i => $site ) {
+			switch_to_blog( $site );
+			$this->assertFalse( get_option( 'perfheadless_secret' ), "site $site" );
+			$this->assertSame( 1 === $i, $this->table_exists( 'perfheadless_log' ), "site $site" );
+			$this->assertFalse( Lifecycle::ensure(), "site $site" );
+			restore_current_blog();
+		}
+
+		Lifecycle::activate();
+		$this->assertFalse( get_site_option( Lifecycle::CLEANED_OPTION ) );
+	}
+
+	/**
+	 * The walk reports each page and counts every site.
+	 *
+	 * @group multisite
+	 */
+	public function test_cleanup_network_counts_the_sites_and_reports_each_page() {
+		$this->skip_without_multisite();
+		$this->new_site();
+		$pages  = array();
+		$total  = count( get_sites( array( 'fields' => 'ids' ) ) );
+		$record = static function ( int $first, int $last ) use ( &$pages ) {
+			$pages[] = array( $first, $last );
+		};
+		$this->assertSame( $total, Lifecycle::cleanup_network( $record ) );
+		$this->assertSame( array( array( 1, $total ) ), $pages );
+	}
+
 	private function skip_without_multisite(): void {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'Runs in the multisite suite.' );
