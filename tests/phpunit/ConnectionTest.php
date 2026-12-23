@@ -258,4 +258,23 @@ class ConnectionTest extends WP_UnitTestCase {
 		$c->save( $this->form( array( 'refresh_on' => false ) ) );
 		$this->assertSame( 'cancelled', $wpdb->get_var( "SELECT state FROM {$table}" ) );
 	}
+
+	public function test_saving_makes_waiting_changes_due_now_and_starts_the_send_job() {
+		global $wpdb;
+		update_option( 'permalink_structure', '/%postname%/' );
+		\Performant\HeadlessToolkit\Core\Jobs::use_runner( \Performant\HeadlessToolkit\Core\Jobs::WP_CRON );
+		\Performant\HeadlessToolkit\Core\Jobs::unschedule_all();
+		Lifecycle::ensure();
+		$this->unsent_row( 'waiting' );
+		$this->unsent_row( 'waiting' );
+		$table = $wpdb->prefix . 'perfheadless_changes';
+		$wpdb->query( "UPDATE {$table} SET next_try = '2099-01-01 00:00:00'" );
+
+		$this->assertNotWPError( $this->connection()->save( $this->form( array( 'refresh_on' => true ) ) ) );
+
+		$this->assertSame( '2', $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE next_try <= UTC_TIMESTAMP()" ) );
+		$this->assertNotFalse( wp_next_scheduled( 'perfheadless_job_send' ) );
+		\Performant\HeadlessToolkit\Core\Jobs::unschedule_all();
+		\Performant\HeadlessToolkit\Core\Jobs::use_runner( null );
+	}
 }

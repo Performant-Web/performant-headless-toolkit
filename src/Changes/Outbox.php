@@ -238,6 +238,23 @@ class Outbox {
 	}
 
 	/**
+	 * Delete finished changes created before a time, at most $limit of them, oldest first.
+	 *
+	 * @param string $utc   UTC datetime, Y-m-d H:i:s.
+	 * @param int    $limit Rows at most.
+	 * @return int Rows deleted.
+	 */
+	public function delete_finished_before( string $utc, int $limit ): int {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return 0;
+		}
+		$sql = $wpdb->prepare( 'DELETE FROM ' . $this->table() . ' WHERE state IN (' . self::DONE . ') AND created < %s ORDER BY id LIMIT %d', $utc, max( 1, $limit ) );
+
+		return (int) $wpdb->query( $sql );
+	}
+
+	/**
 	 * Whether any change is unsent.
 	 */
 	public function has_unsent(): bool {

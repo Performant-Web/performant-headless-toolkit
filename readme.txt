@@ -19,8 +19,15 @@ To connect your frontend, open Tools → Headless Toolkit. Enter the frontend's 
 
 Only after you press Test connection, this plugin makes two requests to the frontend address you saved: a signed POST to your revalidate route with a test body, and a GET to your preview route without a token. They carry no content and no personal data. Nothing is sent to us or to anyone else.
 
+== Frequently Asked Questions ==
+
+= Why did my change reach the frontend a few minutes late? =
+
+Changes are sent by a background job, so saving never waits for your frontend. On a site with Action Scheduler the job starts within about a minute. Without it, WordPress's own scheduler starts it on the next page request, so a quiet site can wait until someone visits. If `DISABLE_WP_CRON` is set, the job waits for your server's own cron, which often runs once a minute and sometimes every few minutes.
+
 == Changelog ==
 
 = 0.1.0 =
 * In development.
 * Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
+* Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs.

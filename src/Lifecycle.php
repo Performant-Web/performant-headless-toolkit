@@ -7,7 +7,9 @@
 
 namespace Performant\HeadlessToolkit;
 
+use Performant\HeadlessToolkit\Core\Jobs;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Jobs\SendJob;
 
 /**
  * Owns the three tables and everything the plugin stores: creates them on activation and on demand, runs the
@@ -43,6 +45,7 @@ final class Lifecycle {
 		'perfheadless_redirect_map',
 		'perfheadless_redirect_version',
 		'perfheadless_keep_data',
+		Jobs::OPTION,
 	);
 
 	/**
@@ -69,6 +72,8 @@ final class Lifecycle {
 			delete_site_option( self::CLEANED_OPTION );
 		}
 		self::migrate( 0 );
+		Jobs::daily( 'cleanup' );
+		SendJob::for_site()->ensure();
 	}
 
 	/**
@@ -76,6 +81,7 @@ final class Lifecycle {
 	 */
 	public static function deactivate(): void {
 		self::unschedule_all();
+		Jobs::clear_locks();
 	}
 
 	/**
@@ -239,6 +245,7 @@ final class Lifecycle {
 	private static function clean_site( bool $keep_data ): void {
 		global $wpdb;
 		self::unschedule_all();
+		Jobs::clear_locks();
 		foreach ( self::OPTIONS as $option ) {
 			delete_option( $option );
 		}
@@ -275,16 +282,10 @@ final class Lifecycle {
 	}
 
 	/**
-	 * Unschedule every WP-Cron event of ours on the current site.
+	 * Unschedule every job of ours on the current site, on both runners.
 	 */
 	private static function unschedule_all(): void {
-		foreach ( (array) _get_cron_array() as $hooks ) {
-			foreach ( array_keys( (array) $hooks ) as $hook ) {
-				if ( str_starts_with( (string) $hook, 'perfheadless_' ) ) {
-					wp_unschedule_hook( (string) $hook );
-				}
-			}
-		}
+		Jobs::unschedule_all();
 	}
 
 	/**

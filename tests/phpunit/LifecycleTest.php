@@ -98,7 +98,7 @@ class LifecycleTest extends WP_UnitTestCase {
 
 		remove_filter( 'pre_http_request', $spy );
 		$this->assertSame( 0, $requests );
-		$this->assertSame( array(), $this->our_cron_hooks() );
+		$this->assertSame( array( 'perfheadless_job_cleanup' ), $this->our_cron_hooks() );
 		$this->assertSame( $before, $this->columns( 'perfheadless_changes' ) );
 		$this->assertSame( '1', get_option( Lifecycle::VERSION_OPTION ) );
 	}
@@ -130,8 +130,8 @@ class LifecycleTest extends WP_UnitTestCase {
 	public function test_deactivation_unschedules_our_events_and_keeps_everything_else() {
 		Lifecycle::activate();
 		update_option( 'perfheadless_secret', 'x', false );
-		wp_schedule_event( time(), 'daily', 'perfheadless_cleanup' );
-		wp_schedule_single_event( time() + 60, 'perfheadless_send', array( 1 ) );
+		wp_schedule_event( time(), 'daily', 'perfheadless_job_cleanup' );
+		wp_schedule_single_event( time() + 60, 'perfheadless_job_send', array( 1 ) );
 		wp_schedule_single_event( time() + 60, 'someone_elses_hook' );
 
 		Lifecycle::deactivate();
@@ -249,7 +249,7 @@ class LifecycleTest extends WP_UnitTestCase {
 				update_option( $option, Lifecycle::KEEP_DATA_OPTION === $option ? '0' : 'x', false );
 			}
 		}
-		wp_schedule_event( time(), 'daily', 'perfheadless_cleanup' );
+		wp_schedule_event( time(), 'daily', 'perfheadless_job_cleanup' );
 	}
 
 	private function skip_without_multisite(): void {
@@ -287,8 +287,8 @@ class LifecycleTest extends WP_UnitTestCase {
 			foreach ( array_merge( Lifecycle::OPTIONS, $this->our_options() ) as $option ) {
 				delete_option( $option );
 			}
-			wp_clear_scheduled_hook( 'perfheadless_cleanup' );
-			wp_clear_scheduled_hook( 'perfheadless_send', array( 1 ) );
+			wp_clear_scheduled_hook( 'perfheadless_job_cleanup' );
+			wp_clear_scheduled_hook( 'perfheadless_job_send', array( 1 ) );
 			if ( is_multisite() ) {
 				restore_current_blog();
 			}
@@ -368,5 +368,32 @@ class LifecycleTest extends WP_UnitTestCase {
 			}
 		}
 		return $hooks;
+	}
+
+	public function test_reactivation_with_a_queued_change_also_schedules_the_send_job() {
+		Lifecycle::activate();
+		( new \Performant\HeadlessToolkit\Changes\Outbox() )->add_manual( array( '/' ), array(), false );
+		Lifecycle::deactivate();
+		$this->assertSame( array(), $this->our_cron_hooks() );
+
+		Lifecycle::activate();
+
+		$hooks = $this->our_cron_hooks();
+		sort( $hooks );
+		$this->assertSame( array( 'perfheadless_job_cleanup', 'perfheadless_job_send' ), $hooks );
+	}
+
+	public function test_deactivation_and_uninstall_leave_no_job_and_no_lock() {
+		Lifecycle::activate();
+		add_option( 'perfheadless_joblock_send', time(), '', false );
+		Lifecycle::deactivate();
+		$this->assertSame( array(), $this->our_cron_hooks() );
+		$this->assertNotContains( 'perfheadless_joblock_send', $this->our_options() );
+
+		Lifecycle::activate();
+		add_option( 'perfheadless_joblock_send', time(), '', false );
+		Lifecycle::uninstall();
+		$this->assertSame( array(), $this->our_cron_hooks() );
+		$this->assertSame( array(), $this->our_options() );
 	}
 }

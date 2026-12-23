@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit;
 
 use Performant\HeadlessToolkit\Changes\Outbox;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Jobs\SendJob;
 use WP_Error;
 
 /**
@@ -189,11 +190,29 @@ final class Connection {
 		}
 
 		$stored = $this->store( $changes, $secret );
+		$this->send_what_waits( (bool) $changes['refresh_on'] );
 		if ( ! empty( $saved['refresh_on'] ) && ! $changes['refresh_on'] ) {
 			( new Outbox() )->cancel_unsent();
 		}
 
 		return $stored;
+	}
+
+	/**
+	 * After a save with refresh on: waiting changes are due now and the send job starts (SPEC F3). Skipped on a site
+	 * that has no tables yet, which has nothing to send.
+	 *
+	 * @param bool $refresh_on Whether the saved form has refresh on.
+	 */
+	private function send_what_waits( bool $refresh_on ): void {
+		if ( ! $refresh_on || ! $this->is_active( 'refresh' ) || (int) get_option( Lifecycle::VERSION_OPTION, 0 ) < 1 ) {
+			return;
+		}
+		global $wpdb;
+		$quiet = $wpdb->suppress_errors( true ); // The tables may be missing: then there is nothing to send.
+		( new Outbox() )->waiting_now();
+		SendJob::for_site()->ensure();
+		$wpdb->suppress_errors( $quiet );
 	}
 
 	/**
