@@ -7,8 +7,10 @@
 
 namespace Performant\HeadlessToolkit\Admin;
 
+use Performant\HeadlessToolkit\Changes\Outbox;
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\ConnectionCheck;
+use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use Performant\HeadlessToolkit\Status;
@@ -183,9 +185,255 @@ final class Screen {
 
 		echo '<div class="wrap"><h1>' . esc_html__( 'Headless Toolkit', 'performant-headless-toolkit' ) . '</h1>';
 		$this->render_header( $header );
-		echo '<nav class="nav-tab-wrapper"><a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG ) ) . '" class="nav-tab nav-tab-active" aria-current="page">' . esc_html__( 'Connection', 'performant-headless-toolkit' ) . '</a></nav>';
-		$this->render_connection();
+		$tab = $this->tab();
+		echo '<nav class="nav-tab-wrapper">';
+		foreach ( array(
+			'connection' => __( 'Connection', 'performant-headless-toolkit' ),
+			'activity'   => __( 'Activity', 'performant-headless-toolkit' ),
+		) as $slug => $label ) {
+			$active = $slug === $tab;
+			echo '<a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG . '&tab=' . $slug ) ) . '" class="nav-tab' . ( $active ? ' nav-tab-active" aria-current="page' : '' ) . '">' . esc_html( $label ) . '</a>';
+		}
+		echo '</nav>';
+		if ( 'activity' === $tab ) {
+			$this->render_activity();
+		} else {
+			$this->render_connection();
+		}
 		echo '</div>';
+	}
+
+	/**
+	 * The open tab: the one asked for, else Activity once connected (SPEC F6).
+	 */
+	private function tab(): string {
+		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only choice of tab.
+		if ( ! in_array( $tab, array( 'connection', 'activity' ), true ) ) {
+			// A posted action belongs to the Connection tab and shows its result there.
+			$tab = $this->connection->is_connected() && array() === $this->result ? 'activity' : 'connection';
+		}
+
+		return $tab;
+	}
+
+	/**
+	 * The Activity tab: the filter, the page of changes, the page links (SPEC F6).
+	 */
+	private function render_activity(): void {
+		if ( ! Lifecycle::ensure() ) {
+			return; // The status header's red line says why.
+		}
+		$state  = isset( $_GET['state'] ) ? sanitize_key( wp_unslash( $_GET['state'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$paged  = isset( $_GET['paged'] ) ? absint( $_GET['paged'] ) : 1; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$outbox = new Outbox();
+		$counts = $outbox->counts();
+		$state  = isset( $counts[ $state ] ) ? $state : '';
+		$data   = $outbox->page( '' === $state ? null : $state, $paged );
+
+		if ( ! Settings::get()['refresh_on'] ) {
+			echo '<div class="notice notice-info inline"><p>' . esc_html__( "Refresh is off. Switch on 'Tell the frontend when content changes' on the Connection tab.", 'performant-headless-toolkit' ) . '</p></div>';
+		}
+		$this->render_filter( $counts, $state );
+		if ( ! $data['rows'] ) {
+			$none = '' === $state ? __( 'No changes sent yet. Publish or update a page and it appears here.', 'performant-headless-toolkit' ) : __( 'No changes in this state.', 'performant-headless-toolkit' );
+			echo '<p>' . esc_html( $none ) . '</p>';
+			return;
+		}
+		$this->render_rows( $data['rows'] );
+		$links = paginate_links(
+			array(
+				'base'      => add_query_arg( 'paged', '%#%', $this->activity_url( $state ) ),
+				'format'    => '',
+				'current'   => $data['page'],
+				'total'     => (int) ceil( $data['total'] / 50 ),
+				'prev_text' => '&lsaquo;',
+				'next_text' => '&rsaquo;',
+			)
+		);
+		if ( $links ) {
+			echo '<div class="tablenav"><div class="tablenav-pages">' . $links . '</div></div>'; // phpcs:ignore WordPress.Security.EscapeOutput -- built and escaped by paginate_links().
+		}
+	}
+
+	/**
+	 * The Activity tab's address for a state filter.
+	 *
+	 * @param string $state A state, or '' for all.
+	 */
+	private function activity_url( string $state ): string {
+		$args = array(
+			'page' => self::SLUG,
+			'tab'  => 'activity',
+		);
+		if ( '' !== $state ) {
+			$args['state'] = $state;
+		}
+
+		return add_query_arg( $args, admin_url( 'tools.php' ) );
+	}
+
+	/**
+	 * The "All (n) | Queued (n) | …" links.
+	 *
+	 * @param array<string, int> $counts Rows per state.
+	 * @param string             $state  The open filter.
+	 */
+	private function render_filter( array $counts, string $state ): void {
+		$links = array();
+		$items = array( '' => array( __( 'All', 'performant-headless-toolkit' ), array_sum( $counts ) ) );
+		$names = array(
+			'queued'    => __( 'Queued', 'performant-headless-toolkit' ),
+			'sending'   => __( 'Sending', 'performant-headless-toolkit' ),
+			'waiting'   => __( 'Waiting', 'performant-headless-toolkit' ),
+			'sent'      => __( 'Sent', 'performant-headless-toolkit' ),
+			'failed'    => __( 'Failed', 'performant-headless-toolkit' ),
+			'cancelled' => __( 'Cancelled', 'performant-headless-toolkit' ),
+		);
+		foreach ( $names as $key => $label ) {
+			$items[ $key ] = array( $label, $counts[ $key ] ?? 0 );
+		}
+		foreach ( $items as $key => $item ) {
+			$current = (string) $key === $state ? ' class="current" aria-current="page"' : '';
+			$links[] = '<a href="' . esc_url( $this->activity_url( (string) $key ) ) . '"' . $current . '>' . esc_html( $item[0] ) . ' <span class="count">(' . (int) $item[1] . ')</span></a>';
+		}
+		echo '<ul class="subsubsub"><li>' . implode( ' | </li><li>', $links ) . '</li></ul><br class="clear" />'; // phpcs:ignore WordPress.Security.EscapeOutput -- every part is escaped above.
+	}
+
+	/**
+	 * The table of changes. Titles are read after priming the page's posts and terms, one call each.
+	 *
+	 * @param array<int, array<string, mixed>> $rows The page's rows.
+	 */
+	private function render_rows( array $rows ): void {
+		$posts = array();
+		$terms = array();
+		foreach ( $rows as $row ) {
+			if ( 'post' === $row['object_type'] ) {
+				$posts[] = (int) $row['object_id'];
+			} elseif ( 'term' === $row['object_type'] ) {
+				$terms[] = (int) $row['object_id'];
+			}
+		}
+		if ( $posts ) {
+			_prime_post_caches( $posts, false, false );
+		}
+		if ( $terms ) {
+			_prime_term_caches( $terms, false );
+		}
+
+		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
+		foreach ( array( __( 'When', 'performant-headless-toolkit' ), __( 'What', 'performant-headless-toolkit' ), __( 'Paths', 'performant-headless-toolkit' ), __( 'Tags', 'performant-headless-toolkit' ), __( 'State', 'performant-headless-toolkit' ), __( 'Answer', 'performant-headless-toolkit' ) ) as $head ) {
+			echo '<th scope="col">' . esc_html( $head ) . '</th>';
+		}
+		echo '</tr></thead><tbody>';
+		foreach ( $rows as $row ) {
+			echo '<tr><td>' . esc_html( $this->time( (string) $row['created'] ) ) . '</td><td>' . $this->what( $row ) . '</td><td>' . $this->list_cell( (array) $row['paths'] ) . '</td><td>' . $this->list_cell( (array) $row['tags'] ) . '</td><td>' . esc_html( $this->state_text( $row ) ) . '</td><td>' . esc_html( $this->answer( $row ) ) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- the cells are escaped where they are built.
+		}
+		echo '</tbody></table>';
+	}
+
+	/**
+	 * A UTC datetime in the site's time zone and formats.
+	 *
+	 * @param string $utc Y-m-d H:i:s, UTC.
+	 */
+	private function time( string $utc ): string {
+		return (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $utc . ' UTC' ) );
+	}
+
+	/**
+	 * The What cell, escaped: the reason and what it was about.
+	 *
+	 * @param array<string, mixed> $row The row.
+	 */
+	private function what( array $row ): string {
+		$labels = array(
+			'publish'   => __( 'Published', 'performant-headless-toolkit' ),
+			'update'    => __( 'Updated', 'performant-headless-toolkit' ),
+			'unpublish' => __( 'Unpublished', 'performant-headless-toolkit' ),
+			'delete'    => __( 'Deleted', 'performant-headless-toolkit' ),
+			'term'      => __( 'Term changed', 'performant-headless-toolkit' ),
+			'redirects' => __( 'Redirect list changed', 'performant-headless-toolkit' ),
+			'manual'    => __( 'Refreshed by hand', 'performant-headless-toolkit' ),
+			'all'       => __( 'Refresh everything', 'performant-headless-toolkit' ),
+		);
+		$reason = (string) $row['reason'];
+		$out    = esc_html( $labels[ $reason ] ?? $reason );
+		$id     = (int) $row['object_id'];
+
+		if ( 'post' === $row['object_type'] || 'term' === $row['object_type'] ) {
+			// Read from the primed caches: get_post() would query once for every id that is gone.
+			$object = wp_cache_get( $id, 'post' === $row['object_type'] ? 'posts' : 'terms' );
+			$title  = 'post' === $row['object_type'] && is_object( $object ) ? get_the_title( $id ) : ( is_object( $object ) && isset( $object->name ) ? (string) $object->name : '' );
+			$found  = is_object( $object );
+			/* translators: %d: the id of a post or term that no longer exists. */
+			$out .= ': ' . esc_html( $found ? $title : sprintf( __( '(deleted) #%d', 'performant-headless-toolkit' ), $id ) );
+		} elseif ( 'all' === $reason ) {
+			$out = esc_html__( 'Everything', 'performant-headless-toolkit' ) . ( ! empty( $row['detail'] ) ? ': ' . esc_html( (string) $row['detail'] ) : '' );
+		} else {
+			$out .= ': ' . esc_html( implode( ' ', array_map( 'strval', (array) $row['paths'] ) ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * A count with the list in a native details element, escaped.
+	 *
+	 * @param array<int, mixed> $items The list.
+	 */
+	private function list_cell( array $items ): string {
+		if ( ! $items ) {
+			return '0';
+		}
+		$list = '<ul>' . implode( '', array_map( static fn( $item ) => '<li>' . esc_html( (string) $item ) . '</li>', $items ) ) . '</ul>';
+
+		return '<details><summary>' . (int) count( $items ) . '</summary>' . $list . '</details>';
+	}
+
+	/**
+	 * The State cell, as SPEC F3's table shows it.
+	 *
+	 * @param array<string, mixed> $row The row.
+	 */
+	private function state_text( array $row ): string {
+		$state = (string) $row['state'];
+		if ( 'sent' === $state ) {
+			/* translators: 1: time, 2: milliseconds. */
+			return sprintf( __( 'Sent %1$s (%2$d ms)', 'performant-headless-toolkit' ), $this->time( (string) $row['sent'] ), (int) $row['ms'] );
+		}
+		if ( 'waiting' === $state ) {
+			/* translators: %s: time. */
+			return sprintf( __( 'Will retry at %s', 'performant-headless-toolkit' ), $this->time( (string) $row['next_try'] ) );
+		}
+		$labels = array(
+			'queued'    => __( 'Waiting to send', 'performant-headless-toolkit' ),
+			'sending'   => __( 'Sending', 'performant-headless-toolkit' ),
+			'failed'    => __( 'Not sent', 'performant-headless-toolkit' ),
+			'cancelled' => __( 'Cancelled', 'performant-headless-toolkit' ),
+		);
+
+		return $labels[ $state ] ?? $state;
+	}
+
+	/**
+	 * The Answer cell: the code and milliseconds, or the error.
+	 *
+	 * @param array<string, mixed> $row The row.
+	 */
+	private function answer( array $row ): string {
+		$parts = array();
+		if ( ! empty( $row['code'] ) ) {
+			$parts[] = (string) (int) $row['code'];
+		}
+		if ( null !== $row['ms'] && '' !== (string) $row['ms'] ) {
+			$parts[] = (int) $row['ms'] . ' ms';
+		}
+		if ( ! empty( $row['detail'] ) && 'all' !== $row['reason'] ) {
+			$parts[] = (string) $row['detail'];
+		}
+
+		return implode( ', ', $parts );
 	}
 
 	/**

@@ -238,6 +238,37 @@ class Outbox {
 	}
 
 	/**
+	 * One page of changes for the Activity tab, newest first (by id: two rows can share a second).
+	 *
+	 * @param string|null $state    One of the six states; anything else means all.
+	 * @param int         $page     Page number, 1 or more; a page past the last shows the last.
+	 * @param int         $per_page Rows a page.
+	 * @return array{rows: array<int, array<string, mixed>>, total: int, page: int}
+	 */
+	public function page( ?string $state, int $page, int $per_page = 50 ): array {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return array(
+				'rows'  => array(),
+				'total' => 0,
+				'page'  => 1,
+			);
+		}
+		$per_page = max( 1, $per_page );
+		$where    = in_array( $state, self::STATES, true ) ? $wpdb->prepare( 'WHERE state = %s', $state ) : '';
+		$table    = $this->table();
+		$total    = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} {$where}" );
+		$page     = min( max( 1, $page ), max( 1, (int) ceil( $total / $per_page ) ) );
+		$rows     = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} {$where} ORDER BY id DESC LIMIT %d OFFSET %d", $per_page, ( $page - 1 ) * $per_page ), ARRAY_A );
+
+		return array(
+			'rows'  => array_map( array( $this, 'decode' ), (array) $rows ),
+			'total' => $total,
+			'page'  => $page,
+		);
+	}
+
+	/**
 	 * Delete finished changes created before a time, at most $limit of them, oldest first.
 	 *
 	 * @param string $utc   UTC datetime, Y-m-d H:i:s.

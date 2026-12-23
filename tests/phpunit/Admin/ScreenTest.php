@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit\Tests\Admin;
 
 use Performant\HeadlessToolkit\Admin\Screen;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use Performant\HeadlessToolkit\Tests\Lab;
 use Performant\HeadlessToolkit\Tests\LabTestCase;
@@ -125,5 +126,122 @@ class ScreenTest extends LabTestCase {
 		$this->assertFalse( wp_script_is( 'perfheadless-connection', 'enqueued' ) );
 		$screen->enqueue( $hook );
 		$this->assertTrue( wp_script_is( 'perfheadless-connection', 'enqueued' ) );
+	}
+
+	private function seed_rows( int $n, string $state = 'sent', array $extra = array() ): array {
+		global $wpdb;
+		Lifecycle::ensure();
+		$ids = array();
+		for ( $i = 0; $i < $n; $i++ ) {
+			$wpdb->insert( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the changes table.
+				$wpdb->prefix . 'perfheadless_changes',
+				array_merge(
+					array(
+						'created'     => gmdate( 'Y-m-d H:i:s' ),
+						'reason'      => 'update',
+						'object_type' => 'post',
+						'object_id'   => 900000 + $i,
+						'paths'       => '["/a/"]',
+						'tags'        => '[]',
+						'state'       => $state,
+					),
+					$extra
+				)
+			);
+			$ids[] = (int) $wpdb->insert_id;
+		}
+		return $ids;
+	}
+
+	private function drop_rows(): void {
+		global $wpdb;
+		// Real tables, not the suite's temporary ones: Lifecycle::ensure() checks SHOW TABLES.
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
+		foreach ( Lifecycle::TABLES as $name ) {
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . $name ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL
+		}
+		delete_option( Lifecycle::VERSION_OPTION );
+	}
+
+	private function connect( bool $refresh = true ): void {
+		$fields = $this->save_fields();
+		if ( $refresh ) {
+			$fields['refresh_on'] = '1';
+		}
+		$this->post( $fields );
+		$_POST    = array();
+		$_REQUEST = array();
+	}
+
+	private function activity( string $state = '' ): string {
+		$_GET = array( 'tab' => 'activity' ) + ( '' === $state ? array() : array( 'state' => $state ) );
+		$html = $this->html( new Screen() );
+		$_GET = array();
+		return $html;
+	}
+
+	public function test_activity_renders_fifty_rows_and_page_links_and_titles(): void {
+		$this->drop_rows();
+		$this->connect();
+		$post = self::factory()->post->create( array( 'post_title' => 'Hello there' ) );
+		$this->seed_rows( 50 );
+		$this->seed_rows( 1, 'sent', array( 'object_id' => $post ) );
+		$html = $this->activity();
+
+		$this->assertSame( 50, substr_count( $html, '<tr><td>' ) );
+		$this->assertStringContainsString( 'Hello there', $html );
+		$this->assertStringContainsString( 'paged=2', $html );
+		$this->drop_rows();
+	}
+
+	public function test_a_deleted_post_shows_its_id(): void {
+		$this->drop_rows();
+		$this->connect();
+		$this->seed_rows( 1 );
+		$this->assertStringContainsString( '(deleted) #900000', $this->activity() );
+		$this->drop_rows();
+	}
+
+	public function test_the_empty_states(): void {
+		$this->drop_rows();
+		$this->connect( false );
+		$off = 'Refresh is off. Switch on';
+		$this->assertStringContainsString( $off, $this->activity() );
+		$this->seed_rows( 1 );
+		$this->assertStringContainsString( $off, $this->activity() );
+		$this->drop_rows();
+
+		$this->connect();
+		$this->assertStringNotContainsString( $off, $this->activity() );
+		$this->assertStringContainsString( 'No changes sent yet. Publish or update a page and it appears here.', $this->activity() );
+		$this->seed_rows( 1 );
+		$this->assertStringContainsString( 'No changes in this state.', $this->activity( 'failed' ) );
+		$this->drop_rows();
+	}
+
+	public function test_it_opens_on_activity_when_connected_and_on_connection_otherwise(): void {
+		$this->drop_rows();
+		$this->assertStringContainsString( 'Frontend address', $this->html( new Screen() ) );
+		$this->connect();
+		$html = $this->html( new Screen() );
+		$this->assertStringContainsString( 'subsubsub', $html );
+		$this->assertStringNotContainsString( 'Frontend address', $html );
+		$this->drop_rows();
+	}
+
+	public function test_the_tab_makes_eight_queries_or_fewer(): void {
+		global $wpdb;
+		$this->drop_rows();
+		$this->connect();
+		$this->seed_rows( 51 );
+		$_GET   = array( 'tab' => 'activity' );
+		$screen = new Screen();
+		$before = $wpdb->num_queries;
+		$this->html( $screen );
+		$used = $wpdb->num_queries - $before;
+		$_GET = array();
+		$this->assertLessThanOrEqual( 8, $used );
+		$this->drop_rows();
 	}
 }

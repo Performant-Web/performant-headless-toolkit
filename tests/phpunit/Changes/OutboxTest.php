@@ -276,4 +276,31 @@ class OutboxTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->outbox()->delete_finished_before( '2021-01-01 00:00:00', 1000 ) );
 		$this->assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE state = 'queued'" ) );
 	}
+
+	public function test_page_is_newest_by_id_first_with_the_total_and_pages_of_fifty() {
+		$ids = $this->seed( 'sent', 51 );
+		$o   = $this->outbox();
+
+		$one = $o->page( null, 1 );
+		$this->assertCount( 50, $one['rows'] );
+		$this->assertSame( 51, $one['total'] );
+		$this->assertSame( (string) $ids[50], (string) $one['rows'][0]['id'] );
+
+		$two = $o->page( null, 2 );
+		$this->assertCount( 1, $two['rows'] );
+		$this->assertSame( (string) $ids[0], (string) $two['rows'][0]['id'] );
+		$this->assertSame( 2, $o->page( null, 9 )['page'] );
+	}
+
+	public function test_page_filters_by_state_and_treats_an_unknown_state_as_all() {
+		$this->seed( 'sent', 2 );
+		$this->seed( 'failed', 1, array( 'paths' => '["/a"]' ) );
+		$o = $this->outbox();
+
+		$failed = $o->page( 'failed', 1 );
+		$this->assertSame( 1, $failed['total'] );
+		$this->assertSame( 'failed', $failed['rows'][0]['state'] );
+		$this->assertSame( array( '/a' ), $failed['rows'][0]['paths'] );
+		$this->assertSame( 3, $o->page( 'bogus', 1 )['total'] );
+	}
 }
