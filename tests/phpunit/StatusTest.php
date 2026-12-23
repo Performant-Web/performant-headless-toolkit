@@ -1,0 +1,199 @@
+<?php
+/**
+ * Covers Status: the milestone-1 lines of the status header (SPEC F6).
+ *
+ * @package Performant\HeadlessToolkit
+ */
+
+namespace Performant\HeadlessToolkit\Tests;
+
+use Performant\HeadlessToolkit\Connection;
+use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Secret;
+use Performant\HeadlessToolkit\Status;
+use WP_UnitTestCase;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- the changes table.
+
+/**
+ * Covers the Status class. Any outgoing request fails the test.
+ */
+class StatusTest extends WP_UnitTestCase {
+
+	private const SECRET = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEF0123456789abcdefghijkl';
+
+	public function set_up() {
+		parent::set_up();
+		delete_option( Secret::OPTION );
+		delete_option( Settings::OPTION );
+		delete_option( Settings::STATE_OPTION );
+		update_option( 'permalink_structure', '/%postname%/' );
+		add_filter(
+			'pre_http_request',
+			function () {
+				$this->fail( 'A request was made.' );
+			}
+		);
+	}
+
+	private function connection(): Connection {
+		return new Connection( new Secret(), static fn() => array() );
+	}
+
+	private function status(): array {
+		return ( new Status( $this->connection() ) )->header();
+	}
+
+	private function address(): string {
+		return home_url( '/lab-frontend' );
+	}
+
+	private function connect( array $switches = array() ): void {
+		$r = $this->connection()->save( array_merge( $this->form(), $switches ) );
+		$this->assertNotWPError( $r );
+	}
+
+	private function form( array $extra = array() ): array {
+		return array_merge(
+			array(
+				'frontend_url' => $this->address(),
+				'secret'       => self::SECRET,
+			),
+			$extra
+		);
+	}
+
+	private function call( string $kind, string $error = '', ?string $table_error = null ): array {
+		return array(
+			'last_call'   => '' === $kind ? null : array(
+				'kind'  => $kind,
+				'error' => $error,
+			),
+			'table_error' => $table_error,
+		);
+	}
+
+	private function keep_secret(): array {
+		return array(
+			'secret'     => '',
+			'refresh_on' => true,
+		);
+	}
+
+	private function host(): string {
+		$parts = wp_parse_url( home_url() );
+		return $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' );
+	}
+
+	public function test_line_7_not_connected() {
+		$h = $this->status();
+		$this->assertSame( 'grey', $h['colour'] );
+		$this->assertSame( "Not connected yet. Enter your frontend's address and a shared secret. Nothing is sent until you switch a feature on.", $h['text'] );
+	}
+
+	public function test_line_6_nothing_switched_on() {
+		$this->connect();
+		$h = $this->status();
+		$this->assertSame( 'grey', $h['colour'] );
+		$this->assertSame( 'Connected to ' . $this->host() . '. Nothing is switched on yet.', $h['text'] );
+	}
+
+	public function test_line_5_green_with_and_without_a_sent_change() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$h = $this->status();
+		$this->assertSame( 'green', $h['colour'] );
+		$this->assertSame( 'Connected to ' . $this->host() . '. No changes sent yet.', $h['text'] );
+
+		$time = 1700000000;
+		Settings::update_state( array( 'last_sent' => $time ) );
+		$when = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $time );
+		$this->assertSame( 'Connected to ' . $this->host() . '. Last change sent ' . $when . '.', $this->status()['text'] );
+		$this->assertStringNotContainsString( 'lab-frontend', $this->status()['text'] );
+	}
+
+	public function test_line_4_route_redirect_and_unsafe() {
+		$this->connect( array( 'refresh_on' => true ) );
+
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'no_route' ) ) );
+		$h = $this->status();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertSame( 'No revalidate route at ' . $this->address() . '/api/revalidate.', $h['text'] );
+		$this->assertSame( 'Add the route handler from the Connection tab, or correct the route.', $h['fix'] );
+
+		Settings::update_state( $this->call( 'redirected', 'https://www.example.com/api/revalidate' ) );
+		$h = $this->status();
+		$this->assertSame( 'The frontend answered with a redirect to https://www.example.com/api/revalidate.', $h['text'] );
+		$this->assertSame( 'Save that address on the Connection tab.', $h['fix'] );
+
+		Settings::update_state( $this->call( 'unsafe', 'x is a private or local address.' ) );
+		$h = $this->status();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertSame( 'x is a private or local address.', $h['text'] );
+		$this->assertSame( '', $h['fix'] );
+
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'ok' ) ) );
+		$this->assertSame( 'green', $this->status()['colour'] );
+	}
+
+	public function test_line_3_refused_and_a_save_clears_it() {
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
+		$h = $this->status();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertSame( 'The frontend refused the signature.', $h['text'] );
+		$this->assertSame( "Check that PERFORMANT_HEADLESS_SECRET on the frontend matches the secret saved here, and that both servers' clocks are right.", $h['fix'] );
+
+		$this->connection()->save( $this->form( $this->keep_secret() ) );
+		$this->assertSame( 'green', $this->status()['colour'] );
+	}
+
+	public function test_line_2_plain_permalinks_beat_refused() {
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
+		update_option( 'permalink_structure', '' );
+		$h = $this->status();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertSame( "Permalinks are set to Plain, so page addresses can't be worked out. Previews, refreshes and redirects are paused.", $h['text'] );
+		$this->assertSame( 'Choose another structure in Settings → Permalinks.', $h['fix'] );
+	}
+
+	public function test_line_1_table_error_beats_plain_permalinks() {
+		$this->connect( array( 'refresh_on' => true ) );
+		update_option( 'permalink_structure', '' );
+		Settings::update_state( array( 'table_error' => 'Disk full' ) );
+		$h = $this->status();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertSame( "The plugin's tables could not be created: Disk full", $h['text'] );
+	}
+
+	public function test_disconnect_returns_to_line_7() {
+		global $wpdb;
+		$table = $wpdb->prefix . 'perfheadless_changes';
+		$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+		$wpdb->query( "CREATE TABLE {$table} ( id bigint unsigned NOT NULL AUTO_INCREMENT, state varchar(10) NOT NULL, PRIMARY KEY (id) )" );
+		$wpdb->insert( $table, array( 'state' => 'failed' ) );
+
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
+		$this->connection()->disconnect();
+
+		$this->assertSame( 'Not connected yet.', substr( $this->status()['text'], 0, 18 ) );
+		$this->assertSame( 'grey', $this->status()['colour'] );
+		$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+	}
+
+	public function test_guides_are_empty_and_each_line_uses_one() {
+		foreach ( Status::GUIDES as $key => $guide ) {
+			$this->assertSame( '', $guide, $key );
+		}
+		$this->assertSame( array( 'tables', 'permalinks', 'signature', 'route', 'redirect', 'address' ), array_keys( Status::GUIDES ) );
+
+		$this->connect( array( 'refresh_on' => true ) );
+		foreach ( array( 'refused', 'no_route', 'redirected', 'unsafe' ) as $kind ) {
+			Settings::update_state( array( 'last_call' => array( 'kind' => $kind ) ) );
+			$this->assertContains( $this->status()['guide'], Status::GUIDES );
+		}
+		Settings::update_state( $this->call( '', '', 'x' ) );
+		$this->assertContains( $this->status()['guide'], Status::GUIDES );
+	}
+}
