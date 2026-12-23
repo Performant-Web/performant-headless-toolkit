@@ -24,6 +24,7 @@ class StatusTest extends WP_UnitTestCase {
 	private const SECRET = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEF0123456789abcdefghijkl';
 
 	public function set_up() {
+		Lifecycle::ensure(); // DDL commits, so before the transaction starts.
 		parent::set_up();
 		delete_option( Secret::OPTION );
 		delete_option( Settings::OPTION );
@@ -191,7 +192,7 @@ class StatusTest extends WP_UnitTestCase {
 		foreach ( Status::GUIDES as $key => $guide ) {
 			$this->assertSame( '', $guide, $key );
 		}
-		$this->assertSame( array( 'tables', 'permalinks', 'signature', 'route', 'redirect', 'address' ), array_keys( Status::GUIDES ) );
+		$this->assertSame( array( 'tables', 'permalinks', 'signature', 'route', 'redirect', 'address', 'redirect_cap' ), array_keys( Status::GUIDES ) );
 
 		$this->connect( array( 'refresh_on' => true ) );
 		foreach ( array( 'refused', 'no_route', 'redirected', 'unsafe' ) as $kind ) {
@@ -200,5 +201,53 @@ class StatusTest extends WP_UnitTestCase {
 		}
 		Settings::update_state( $this->call( '', '', 'x' ) );
 		$this->assertContains( $this->status()['guide'], Status::GUIDES );
+	}
+
+	private function fill_redirects( int $rows, int $cap ): void {
+		global $wpdb;
+		Lifecycle::ensure();
+		$table = Lifecycle::table( 'perfheadless_redirects' );
+		$wpdb->query( "DELETE FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$store = new \Performant\HeadlessToolkit\Redirects\Store();
+		add_filter( 'perfheadless_max_redirects', fn() => $cap );
+		for ( $i = 1; $i <= $rows; $i++ ) {
+			$store->add( '/old-' . $i, '/new-' . $i, false );
+		}
+	}
+
+	public function tear_down() {
+		remove_all_filters( 'perfheadless_max_redirects' );
+		parent::tear_down();
+	}
+
+	public function test_cap_line_is_amber_at_the_cap_and_clears_under_it() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$this->fill_redirects( 3, 3 );
+		$h = $this->status();
+		$this->assertSame( 'amber', $h['colour'] );
+		$this->assertSame( '3 redirects is the limit. New ones are not being added.', $h['text'] );
+		$this->assertSame( 'Delete some on the Redirects tab, or raise the limit with the perfheadless_max_redirects filter.', $h['fix'] );
+
+		$this->fill_redirects( 2, 3 );
+		$this->assertSame( 'green', $this->status()['colour'] );
+	}
+
+	public function test_cap_line_beats_not_connected_but_not_a_failed_call() {
+		$this->fill_redirects( 3, 3 );
+		$this->assertSame( 'amber', $this->status()['colour'] );
+
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
+		$this->assertSame( 'red', $this->status()['colour'] );
+	}
+
+	public function test_a_red_line_makes_no_redirects_query() {
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
+		global $wpdb;
+		$before = count( (array) $wpdb->queries );
+		$this->status();
+		$joined = implode( "\n", array_map( 'strval', array_column( array_slice( (array) $wpdb->queries, $before ), 0 ) ) );
+		$this->assertStringNotContainsString( 'perfheadless_redirects', $joined );
 	}
 }

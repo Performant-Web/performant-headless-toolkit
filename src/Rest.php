@@ -85,6 +85,25 @@ final class Rest extends RestBase {
 			)
 		);
 
+		$text = array(
+			'type'    => 'string',
+			'default' => '',
+		);
+		$this->admin_route(
+			'/redirects',
+			'POST',
+			array( $this, 'add_redirect' ),
+			array(
+				'source'      => $text,
+				'destination' => $text,
+				'temporary'   => array(
+					'type'    => 'boolean',
+					'default' => false,
+				),
+			)
+		);
+		$this->admin_route( '/redirects/(?P<id>\d+)', 'DELETE', array( $this, 'delete_redirect' ) );
+
 		$list = array(
 			'type'  => 'array',
 			'items' => array( 'type' => 'string' ),
@@ -109,6 +128,51 @@ final class Rest extends RestBase {
 					'items' => array( 'type' => 'integer' ),
 				),
 				'failed' => array( 'type' => 'boolean' ),
+			)
+		);
+	}
+
+	/**
+	 * POST /redirects.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function add_redirect( WP_REST_Request $request ) {
+		$source = (string) $request['source'];
+		$id     = ( new Redirects\Store() )->add( $source, (string) $request['destination'], (bool) $request['temporary'] );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+
+		return new WP_REST_Response(
+			array(
+				'id'          => $id,
+				'source'      => Redirects\Store::source( $source ),
+				'destination' => (string) $request['destination'],
+				'permanent'   => ! $request['temporary'],
+				'origin'      => 'manual',
+			),
+			201
+		);
+	}
+
+	/**
+	 * DELETE /redirects/<id>.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function delete_redirect( WP_REST_Request $request ) {
+		$id = (int) $request['id'];
+		if ( ! ( new Redirects\Store() )->delete( $id ) ) {
+			return $this->error( 'redirect_not_found', __( 'No redirect with that id.', 'performant-headless-toolkit' ), 404 );
+		}
+
+		return new WP_REST_Response(
+			array(
+				'deleted' => true,
+				'id'      => $id,
 			)
 		);
 	}

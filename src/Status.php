@@ -19,12 +19,13 @@ final class Status {
 	 * Guide per line key. Empty until a guide exists: the screen then shows no "Learn more" link.
 	 */
 	public const GUIDES = array(
-		'tables'     => '',
-		'permalinks' => '',
-		'signature'  => '',
-		'route'      => '',
-		'redirect'   => '',
-		'address'    => '',
+		'tables'       => '',
+		'permalinks'   => '',
+		'signature'    => '',
+		'route'        => '',
+		'redirect'     => '',
+		'address'      => '',
+		'redirect_cap' => '',
 	);
 
 	private const SWITCHES = array( 'preview_on', 'refresh_on', 'redirects_on', 'public_redirect_on' );
@@ -58,22 +59,37 @@ final class Status {
 			return $this->line( 'red', sprintf( __( "The plugin's tables could not be created: %s", 'performant-headless-toolkit' ), $state['table_error'] ), '', 'tables' );
 		}
 
-		if ( ! $this->connection->is_connected() ) {
-			return $this->line( 'grey', __( "Not connected yet. Enter your frontend's address and a shared secret. Nothing is sent until you switch a feature on.", 'performant-headless-toolkit' ), '', 'address' );
+		$connected = $this->connection->is_connected();
+		if ( $connected ) {
+			if ( '' === (string) get_option( 'permalink_structure' ) ) {
+				return $this->line(
+					'red',
+					__( "Permalinks are set to Plain, so page addresses can't be worked out. Previews, refreshes and redirects are paused.", 'performant-headless-toolkit' ),
+					__( 'Choose another structure in Settings → Permalinks.', 'performant-headless-toolkit' ),
+					'permalinks'
+				);
+			}
+
+			$call = $this->call_line( $state['last_call'] );
+			if ( null !== $call ) {
+				return $call;
+			}
 		}
 
-		if ( '' === (string) get_option( 'permalink_structure' ) ) {
+		// Redirects are recorded connected or not, so this line needs no connection (SPEC F6).
+		$store = new Redirects\Store();
+		if ( $store->count() >= Redirects\Store::cap() ) {
 			return $this->line(
-				'red',
-				__( "Permalinks are set to Plain, so page addresses can't be worked out. Previews, refreshes and redirects are paused.", 'performant-headless-toolkit' ),
-				__( 'Choose another structure in Settings → Permalinks.', 'performant-headless-toolkit' ),
-				'permalinks'
+				'amber',
+				/* translators: %s: the most redirects allowed. */
+				sprintf( __( '%s redirects is the limit. New ones are not being added.', 'performant-headless-toolkit' ), number_format_i18n( Redirects\Store::cap() ) ),
+				__( 'Delete some on the Redirects tab, or raise the limit with the perfheadless_max_redirects filter.', 'performant-headless-toolkit' ),
+				'redirect_cap'
 			);
 		}
 
-		$call = $this->call_line( $state['last_call'] );
-		if ( null !== $call ) {
-			return $call;
+		if ( ! $connected ) {
+			return $this->line( 'grey', __( "Not connected yet. Enter your frontend's address and a shared secret. Nothing is sent until you switch a feature on.", 'performant-headless-toolkit' ), '', 'address' );
 		}
 
 		return $this->connected_line( $state['last_sent'] );
