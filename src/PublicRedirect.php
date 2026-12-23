@@ -92,8 +92,8 @@ final class PublicRedirect {
 
 		$home = (string) wp_parse_url( home_url(), PHP_URL_PATH );
 		$path = $request['path'];
-		if ( '' !== $home && 0 === strpos( $path, $home ) ) {
-			$path = substr( $path, strlen( $home ) );
+		if ( $this->is_under( $path, $home ) ) {
+			$path = substr( $path, strlen( untrailingslashit( $home ) ) );
 		}
 		$path = '' === $path ? '/' : $path;
 

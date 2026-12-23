@@ -74,10 +74,6 @@ final class Lifecycle {
 		if ( self::migrate( 0 ) && self::has_redirects() ) {
 			Redirects\Map::rebuild();
 		}
-		// An autoloaded settings row, so a front-end request never queries for a missing option (SPEC §10).
-		if ( false === get_option( Settings::OPTION ) ) {
-			Settings::update( array() );
-		}
 		Jobs::daily( 'cleanup' );
 		SendJob::for_site()->ensure();
 	}
