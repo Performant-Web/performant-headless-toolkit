@@ -172,7 +172,7 @@ final class ConnectionCheck {
 			)
 		);
 		if ( 0 === $answer['code'] ) {
-			return $this->get_result( 0, "The frontend didn't answer: " . $answer['error'] . '.', false );
+			return $this->get_result( 0, "The preview route didn't answer: " . $answer['error'] . '.', false );
 		}
 
 		$code = $answer['code'];
@@ -186,7 +186,7 @@ final class ConnectionCheck {
 			return $this->get_result( $code, 'The preview route answered without asking for a token. Make sure it checks the token before it switches draft mode on.', false );
 		}
 
-		return $this->get_result( $code, $this->other_line( $answer ), false );
+		return $this->get_result( $code, 'The preview route answered ' . $code . '.', false );
 	}
 
 	/**

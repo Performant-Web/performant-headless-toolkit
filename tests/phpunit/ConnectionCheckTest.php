@@ -141,8 +141,8 @@ class ConnectionCheckTest extends LabTestCase {
 			'405'     => array( 'No preview route at ' . Lab::url() . '/api/draft. Add the route handler below, or correct the route.', false ),
 			'200'     => array( 'The preview route answered without asking for a token. Make sure it checks the token before it switches draft mode on.', false ),
 			'302'     => array( 'The preview route answered without asking for a token. Make sure it checks the token before it switches draft mode on.', false ),
-			'500'     => array( 'The frontend answered 500. ', false ),
-			'timeout' => array( "The frontend didn't answer: cURL error 28: Operation timed out after 3000 milliseconds.", false ),
+			'500'     => array( 'The preview route answered 500.', false ),
+			'timeout' => array( "The preview route didn't answer: cURL error 28: Operation timed out after 3000 milliseconds.", false ),
 		);
 		foreach ( $cases as $answer => $expected ) {
 			Lab::stop();
