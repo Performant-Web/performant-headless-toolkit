@@ -120,6 +120,22 @@ class Outbox {
 	}
 
 	/**
+	 * One change's row, lists decoded.
+	 *
+	 * @param int $id Change id.
+	 * @return array<string, mixed>|null Null when there is no such row.
+	 */
+	public function find( int $id ): ?array {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return null;
+		}
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . $this->table() . ' WHERE id = %d', $id ), ARRAY_A );
+
+		return $row ? $this->decode( $row ) : null;
+	}
+
+	/**
 	 * Record a batch's answer in one UPDATE (SPEC F3 answer table, retry schedule).
 	 *
 	 * @param int[]  $ids    The claimed changes.
