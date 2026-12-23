@@ -181,6 +181,14 @@ class StoreTest extends WP_UnitTestCase {
 		$this->assertSame( array( '/hello' => '/moved/' ), $this->rows() );
 	}
 
+	public function test_find_returns_the_id_with_or_without_the_slash() {
+		$store = new Store();
+		$id    = $store->add( '/old-page', '/new/', false );
+		$this->assertSame( $id, $store->find( '/old-page' ) );
+		$this->assertSame( $id, $store->find( '/old-page/' ) );
+		$this->assertNull( $store->find( '/unknown' ) );
+	}
+
 	public function test_add_stores_a_manual_row() {
 		$store = new Store();
 		$id    = $store->add( '/old-page/', '/new-page/', true );
