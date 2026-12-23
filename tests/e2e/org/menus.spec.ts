@@ -8,7 +8,7 @@ const PLUGIN = 'performant-headless-toolkit/performant-headless-toolkit';
 
 type Entry = { key: string; label: string };
 
-const OURS: Entry[] = [];
+const OURS: Entry[] = [ { key: 'tools.php → tools.php?page=performant-headless-toolkit', label: 'Headless Toolkit' } ];
 
 async function menuSnapshot( page: Page ): Promise< Entry[] > {
 	await page.goto( '/wp-admin/index.php' );
