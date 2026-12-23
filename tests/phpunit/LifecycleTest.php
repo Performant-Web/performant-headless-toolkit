@@ -106,6 +106,13 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertNull( Settings::state()['table_error'] );
 	}
 
+	public function test_activation_creates_an_autoloaded_settings_row_so_front_end_loads_never_query_for_it() {
+		delete_option( Settings::OPTION );
+		Lifecycle::activate();
+		$this->assertIsArray( get_option( Settings::OPTION ) );
+		$this->assertArrayHasKey( Settings::OPTION, wp_load_alloptions() );
+	}
+
 	public function test_activation_makes_no_request_and_schedules_nothing_and_is_repeatable() {
 		$requests = 0;
 		$spy      = static function ( $pre ) use ( &$requests ) {

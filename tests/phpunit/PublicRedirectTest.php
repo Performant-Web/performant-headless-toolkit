@@ -68,7 +68,12 @@ class PublicRedirectTest extends LabTestCase {
 	}
 
 	public function test_visitor_is_sent_with_path_and_query(): void {
+		global $wpdb;
+		$before = $wpdb->num_queries;
 		$this->assertSame( Lab::url() . '/hello/?utm=1', $this->target( '/hello/?utm=1' ) );
+		foreach ( array_slice( $wpdb->queries ?? array(), $before ) as $q ) {
+			$this->assertStringNotContainsString( 'perfheadless_', $q[0] );
+		}
 		$this->assertSame( 302, ( new PublicRedirect() )->status() );
 		$this->assertSame( array(), Lab::requests() );
 	}
@@ -77,6 +82,12 @@ class PublicRedirectTest extends LabTestCase {
 		$expected = Lab::url() . '/hello/';
 		add_filter( 'home_url', fn( $url ) => untrailingslashit( $url ) . '/cms' );
 		$this->assertSame( $expected, $this->target( '/cms/hello/' ) );
+	}
+
+	public function test_home_path_is_removed_only_as_a_whole_segment(): void {
+		$expected = Lab::url() . '/cmsx/';
+		add_filter( 'home_url', fn( $url ) => untrailingslashit( $url ) . '/cms' );
+		$this->assertSame( $expected, $this->target( '/cmsx/' ) );
 	}
 
 	public function test_editor_is_left_alone_and_subscriber_is_sent(): void {
