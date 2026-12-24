@@ -253,7 +253,7 @@ final class Screen {
 		$this->render_rows( $data['rows'] );
 		$links = paginate_links(
 			array(
-				'base'      => add_query_arg( 'paged', '%#%', $this->activity_url( $state ) ),
+				'base'      => add_query_arg( 'paged', '%#%', self::activity_url( $state ) ),
 				'format'    => '',
 				'current'   => $data['page'],
 				'total'     => (int) ceil( $data['total'] / 50 ),
@@ -271,7 +271,7 @@ final class Screen {
 	 *
 	 * @param string $state A state, or '' for all.
 	 */
-	private function activity_url( string $state ): string {
+	public static function activity_url( string $state ): string {
 		$args = array(
 			'page' => self::SLUG,
 			'tab'  => 'activity',
@@ -305,7 +305,7 @@ final class Screen {
 		}
 		foreach ( $items as $key => $item ) {
 			$current = (string) $key === $state ? ' class="current" aria-current="page"' : '';
-			$links[] = '<a href="' . esc_url( $this->activity_url( (string) $key ) ) . '"' . $current . '>' . esc_html( $item[0] ) . ' <span class="count">(' . (int) $item[1] . ')</span></a>';
+			$links[] = '<a href="' . esc_url( self::activity_url( (string) $key ) ) . '"' . $current . '>' . esc_html( $item[0] ) . ' <span class="count">(' . (int) $item[1] . ')</span></a>';
 		}
 		echo '<ul class="subsubsub"><li>' . implode( ' | </li><li>', $links ) . '</li></ul><br class="clear" />'; // phpcs:ignore WordPress.Security.EscapeOutput -- every part is escaped above.
 	}

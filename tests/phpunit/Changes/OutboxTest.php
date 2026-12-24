@@ -303,4 +303,13 @@ class OutboxTest extends WP_UnitTestCase {
 		$this->assertSame( array( '/a' ), $failed['rows'][0]['paths'] );
 		$this->assertSame( 3, $o->page( 'bogus', 1 )['total'] );
 	}
+
+	public function test_latest_waiting_detail_is_the_newest_waiting_rows_and_null_with_none() {
+		$o = $this->outbox();
+		$this->assertNull( $o->latest_waiting_detail() );
+		$this->seed( 'waiting', 1, array( 'detail' => 'HTTP 502' ) );
+		$this->seed( 'waiting', 1, array( 'detail' => 'HTTP 503' ) );
+		$this->seed( 'failed', 1, array( 'detail' => 'HTTP 401' ) );
+		$this->assertSame( 'HTTP 503', $o->latest_waiting_detail() );
+	}
 }
