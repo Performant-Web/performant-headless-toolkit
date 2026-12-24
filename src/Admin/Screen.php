@@ -106,7 +106,15 @@ final class Screen {
 			return;
 		}
 		wp_enqueue_script( 'perfheadless-connection', plugins_url( 'assets/js/connection.js', PERFHEADLESS_FILE ), array(), PERFHEADLESS_VERSION, true );
-		wp_localize_script( 'perfheadless-connection', 'perfheadlessConnection', array( 'generate' => __( 'Generate', 'performant-headless-toolkit' ) ) );
+		wp_localize_script(
+			'perfheadless-connection',
+			'perfheadlessConnection',
+			array(
+				'generate' => __( 'Generate', 'performant-headless-toolkit' ),
+				'copy'     => __( 'Copy', 'performant-headless-toolkit' ),
+				'copied'   => __( 'Copied', 'performant-headless-toolkit' ),
+			)
+		);
 	}
 
 	/**
@@ -280,7 +288,8 @@ final class Screen {
 		}
 
 		$values = $this->result['typed'] ?? $this->connection->settings();
-		( new ConnectionTab( $this->connection, $this->secret, $this->result ) )->render_form( $values );
+		$tab    = new ConnectionTab( $this->connection, $this->secret, $this->result );
+		$tab->render_form( $values );
 
 		if ( $this->connection->is_connected() ) {
 			echo '<div class="perfheadless-actions">';
@@ -291,6 +300,7 @@ final class Screen {
 		foreach ( (array) ( $this->result['lines'] ?? array() ) as $line ) {
 			echo '<p class="perfheadless-test-line">' . esc_html( (string) $line['line'] ) . '</p>';
 		}
+		$tab->render_examples();
 	}
 
 	/**

@@ -20,6 +20,16 @@ final class ConnectionTab {
 	private const SWITCHES = array( 'preview_on', 'refresh_on', 'redirects_on', 'public_redirect_on' );
 
 	/**
+	 * The example files, in SPEC F1's order, relative to the examples folder. A missing one is left out.
+	 */
+	private const EXAMPLES = array(
+		'app/api/revalidate/route.ts',
+		'app/api/draft/route.ts',
+		'lib/performant-headless.ts',
+		'proxy.ts',
+	);
+
+	/**
 	 * Build with what the screen has.
 	 *
 	 * @param Connection           $connection The connection.
@@ -49,6 +59,47 @@ final class ConnectionTab {
 		echo '</td></tr></tbody></table>';
 		submit_button( __( 'Save', 'performant-headless-toolkit' ) );
 		echo '</form>';
+	}
+
+	/**
+	 * The closed "Frontend code" section: each example file that exists, read-only, for the owner to copy (SPEC F1).
+	 * Prints nothing when no file exists, so the section appears as the milestones add files.
+	 */
+	public function render_examples(): void {
+		$files = $this->example_files();
+		if ( array() === $files ) {
+			return;
+		}
+
+		echo '<details><summary>' . esc_html__( 'Frontend code', 'performant-headless-toolkit' ) . '</summary>';
+		echo '<p class="description">' . esc_html__( "Copy these files into your Next.js app. They read PERFORMANT_HEADLESS_SECRET and WORDPRESS_URL from the frontend's environment; set them there.", 'performant-headless-toolkit' ) . '</p>';
+		foreach ( $files as $number => $file ) {
+			$id = 'perfheadless-example-' . ( $number + 1 );
+			echo '<p><label for="' . esc_attr( $id ) . '">' . esc_html( $file['path'] ) . '</label><br />';
+			echo '<textarea readonly class="large-text code" rows="12" id="' . esc_attr( $id ) . '">' . esc_textarea( $file['contents'] ) . '</textarea></p>';
+		}
+		echo '</details>';
+	}
+
+	/**
+	 * The example files that exist, in order, with their contents. Read only while this tab renders.
+	 *
+	 * @return array<int, array{path: string, contents: string}>
+	 */
+	private function example_files(): array {
+		$dir   = (string) apply_filters( 'perfheadless_examples_dir', PERFHEADLESS_DIR . '/examples/next-app-router' );
+		$files = array();
+		foreach ( self::EXAMPLES as $path ) {
+			$file = $dir . '/' . $path;
+			if ( is_file( $file ) && is_readable( $file ) ) {
+				$files[] = array(
+					'path'     => $path,
+					'contents' => (string) file_get_contents( $file ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a plugin file, read on this screen only.
+				);
+			}
+		}
+
+		return $files;
 	}
 
 	/**
