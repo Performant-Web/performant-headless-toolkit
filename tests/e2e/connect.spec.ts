@@ -33,7 +33,7 @@ test.describe( 'Connection tab', () => {
 			await expect( page.locator( `input[name="${ name }"]` ) ).not.toBeChecked();
 		}
 		// Reload with a GET: a debug plugin such as Query Monitor lists the save's own SQL on the page that answers the post.
-		await admin.visitAdminPage( SCREEN );
+		await admin.visitAdminPage( `${ SCREEN }&tab=connection` );
 		await expect( page.getByText( 'A secret is saved' ) ).toBeVisible();
 		expect( await page.content() ).not.toContain( SECRET );
 		expect( restBodies.join( '' ) ).not.toContain( SECRET );
