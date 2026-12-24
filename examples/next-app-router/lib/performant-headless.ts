@@ -153,3 +153,42 @@ export async function readPreview(
 	}
 	return failed;
 }
+
+export const REDIRECTS_TAG = 'redirects';
+
+export type RedirectMap = Record< string, { destination: string; permanent: boolean } >;
+
+export function redirectsUrl( wordpressUrl: string ): string {
+	if ( ! wordpressUrl ) {
+		throw new Error( 'WORDPRESS_URL is not set' );
+	}
+	const base = wordpressUrl.replace( /\/+$/, '' );
+	return `${ base }/wp-json/performant-headless/v1/redirects`;
+}
+
+// One bad entry makes the whole list unusable: half a list is worse than none.
+export function parseRedirects( body: unknown ): RedirectMap | null {
+	if ( ! isObject( body ) || ! isObject( body.redirects ) ) {
+		return null;
+	}
+	const valid = Object.values( body.redirects ).every(
+		( entry ) =>
+			isObject( entry ) &&
+			typeof entry.destination === 'string' &&
+			typeof entry.permanent === 'boolean'
+	);
+	return valid ? ( body.redirects as RedirectMap ) : null;
+}
+
+export function findRedirect(
+	map: RedirectMap,
+	pathname: string
+): { destination: string; status: 307 | 308 } | null {
+	const key =
+		pathname.length > 1 && pathname.endsWith( '/' ) ? pathname.slice( 0, -1 ) : pathname;
+	if ( ! Object.hasOwn( map, key ) ) {
+		return null;
+	}
+	const entry = map[ key ];
+	return { destination: entry.destination, status: entry.permanent ? 308 : 307 };
+}
