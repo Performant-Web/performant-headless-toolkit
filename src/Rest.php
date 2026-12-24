@@ -8,8 +8,7 @@
 namespace Performant\HeadlessToolkit;
 
 use Performant\HeadlessToolkit\Changes\Outbox;
-use Performant\HeadlessToolkit\Changes\Resolver;
-use Performant\HeadlessToolkit\Changes\Sender;
+use Performant\HeadlessToolkit\Changes\Dispatcher;
 use Performant\HeadlessToolkit\Core\RestBase;
 use Performant\HeadlessToolkit\Jobs\SendJob;
 use WP_Error;
@@ -226,22 +225,9 @@ final class Rest extends RestBase {
 		if ( $refused ) {
 			return $refused;
 		}
-		$lists = Resolver::manual( (array) $request->get_param( 'paths' ), (array) $request->get_param( 'tags' ), (bool) $request->get_param( 'all' ) );
-		if ( is_wp_error( $lists ) ) {
-			return $lists;
-		}
-		$outbox = new Outbox();
-		$id     = $outbox->add_manual( $lists['paths'], $lists['tags'], (bool) $request->get_param( 'all' ) );
-		if ( ! $id ) {
-			return $this->no_table();
-		}
-		$sent = ( new Sender( $this->connection, $this->secret, $outbox ) )->send_change( $id, 10 );
-		$row  = $sent['row'];
-		if ( ! $row ) {
-			return $this->no_table();
-		}
-		if ( 'waiting' === $row['state'] ) {
-			SendJob::for_site()->ensure();
+		$row = Dispatcher::send_manual( (array) $request->get_param( 'paths' ), (array) $request->get_param( 'tags' ), (bool) $request->get_param( 'all' ), $this->connection, $this->secret );
+		if ( is_wp_error( $row ) ) {
+			return $row;
 		}
 
 		$change       = array_intersect_key( $row, array_flip( array( 'id', 'reason', 'paths', 'tags', 'state', 'code', 'kind', 'detail', 'ms', 'sent' ) ) );
@@ -283,23 +269,7 @@ final class Rest extends RestBase {
 	 * The 409 for a site that is not connected or has refresh off.
 	 */
 	private function refusal(): ?WP_Error {
-		if ( ! $this->connection->is_connected() ) {
-			return $this->error( 'not_connected', __( 'Connect a frontend first.', 'performant-headless-toolkit' ), 409 );
-		}
-		if ( ! $this->connection->is_active( 'refresh' ) ) {
-			return $this->error( 'refresh_off', __( "Switch on 'Tell the frontend when content changes' on the Connection tab.", 'performant-headless-toolkit' ), 409 );
-		}
-
-		return null;
-	}
-
-	/**
-	 * The 500 for a missing table, with the status header's line.
-	 */
-	private function no_table(): WP_Error {
-		$line = ( new Status( $this->connection ) )->header();
-
-		return $this->error( 'no_table', $line['text'], 500 );
+		return Dispatcher::refusal( $this->connection );
 	}
 
 	/**

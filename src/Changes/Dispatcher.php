@@ -11,7 +11,9 @@ use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Core\Events;
 use Performant\HeadlessToolkit\Jobs\SendJob;
 use Performant\HeadlessToolkit\Secret;
+use Performant\HeadlessToolkit\Status;
 use Throwable;
+use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -71,6 +73,53 @@ class Dispatcher {
 		$this->connection = $connection;
 		$this->sender     = $sender;
 		$this->job        = $job;
+	}
+
+	/**
+	 * The 409 for a site that is not connected or has refresh off; null when a hand-made action may go ahead.
+	 *
+	 * @param Connection $connection The connection.
+	 */
+	public static function refusal( Connection $connection ): ?WP_Error {
+		if ( ! $connection->is_connected() ) {
+			return new WP_Error( 'perfheadless_not_connected', __( 'Connect a frontend first.', 'performant-headless-toolkit' ), array( 'status' => 409 ) );
+		}
+		if ( ! $connection->is_active( 'refresh' ) ) {
+			return new WP_Error( 'perfheadless_refresh_off', __( "Switch on 'Tell the frontend when content changes' on the Connection tab.", 'performant-headless-toolkit' ), array( 'status' => 409 ) );
+		}
+
+		return null;
+	}
+
+	/**
+	 * A hand-made refresh, sent alone in this request (10-second timeout); the REST route and the screen share it.
+	 *
+	 * @param array<int, mixed> $paths      The paths asked for.
+	 * @param array<int, mixed> $tags       The tags asked for.
+	 * @param bool              $all        Whether everything is refreshed.
+	 * @param Connection        $connection The connection.
+	 * @param Secret            $secret     The secret store.
+	 * @return array<string, mixed>|WP_Error The change's row, or the error.
+	 */
+	public static function send_manual( array $paths, array $tags, bool $all, Connection $connection, Secret $secret ) {
+		$lists = Resolver::manual( $paths, $tags, $all );
+		if ( is_wp_error( $lists ) ) {
+			return $lists;
+		}
+		$outbox = new Outbox();
+		$id     = $outbox->add_manual( $lists['paths'], $lists['tags'], $all );
+		$sent   = $id ? ( new Sender( $connection, $secret, $outbox ) )->send_change( $id, 10 ) : array( 'row' => null );
+		$row    = $sent['row'];
+		if ( ! $row ) {
+			$line = ( new Status( $connection ) )->header();
+
+			return new WP_Error( 'perfheadless_no_table', $line['text'], array( 'status' => 500 ) );
+		}
+		if ( 'waiting' === $row['state'] ) {
+			SendJob::for_site()->ensure();
+		}
+
+		return $row;
 	}
 
 	/**

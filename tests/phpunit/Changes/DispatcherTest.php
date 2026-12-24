@@ -246,4 +246,33 @@ class DispatcherTest extends LabTestCase {
 		$this->assertNotNull( Jobs::status( SendJob::NAME )['next'] );
 		$this->assertSame( 1, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}perfheadless_log WHERE type = 'dispatch' AND message LIKE '%boom%'" ) );
 	}
+
+	public function test_send_manual_returns_the_sent_row(): void {
+		$this->dispatcher( 0, 0 );
+		$secret = new Secret();
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$row = Dispatcher::send_manual( array( '/hello/' ), array(), false, new Connection( $secret, static fn() => array() ), $secret );
+
+		$this->assertIsArray( $row );
+		$this->assertSame( 'sent', $row['state'] );
+		$this->assertCount( 1, Lab::requests() );
+	}
+
+	public function test_send_manual_returns_the_resolvers_error_and_sends_nothing(): void {
+		$this->dispatcher( 0, 0 );
+		$secret = new Secret();
+		$error  = Dispatcher::send_manual( array( 'hello' ), array(), false, new Connection( $secret, static fn() => array() ), $secret );
+
+		$this->assertWPError( $error );
+		$this->assertCount( 0, Lab::requests() );
+	}
+
+	public function test_refusal_names_not_connected_and_refresh_off(): void {
+		$secret = new Secret();
+		$this->assertSame( 'perfheadless_not_connected', Dispatcher::refusal( new Connection( $secret, static fn() => array() ) )->get_error_code() );
+		$this->dispatcher( 0, 0, false );
+		$this->assertSame( 'perfheadless_refresh_off', Dispatcher::refusal( new Connection( $secret, static fn() => array() ) )->get_error_code() );
+		$this->dispatcher( 0, 0 );
+		$this->assertNull( Dispatcher::refusal( new Connection( $secret, static fn() => array() ) ) );
+	}
 }
