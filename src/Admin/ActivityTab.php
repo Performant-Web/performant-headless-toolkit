@@ -172,7 +172,7 @@ final class ActivityTab {
 				'base'      => add_query_arg( 'paged', '%#%', Screen::activity_url( $state ) ),
 				'format'    => '',
 				'current'   => $data['page'],
-				'total'     => (int) ceil( $data['total'] / 50 ),
+				'total'     => (int) ceil( $data['total'] / Outbox::PAGE_SIZE ),
 				'prev_text' => '&lsaquo;',
 				'next_text' => '&rsaquo;',
 			)
@@ -210,29 +210,20 @@ final class ActivityTab {
 	}
 
 	/**
-	 * The table of changes. Titles are read after priming the page's posts and terms, one call each.
+	 * The table of changes.
 	 *
 	 * @param array<int, array<string, mixed>> $rows   The page's rows.
 	 * @param bool                             $active Whether refresh is active, so Retry shows.
 	 */
 	private function render_rows( array $rows, bool $active ): void {
-		$ids = array_fill_keys( array( 'post', 'term' ), array() );
-		foreach ( $rows as $row ) {
-			$ids[ $row['object_type'] ][] = (int) $row['object_id'];
-		}
-		if ( $ids['post'] ) {
-			_prime_post_caches( $ids['post'], false, false );
-		}
-		if ( $ids['term'] ) {
-			_prime_term_caches( $ids['term'], false );
-		}
+		$titles = $this->titles( $rows );
 		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
 		foreach ( array( __( 'When', 'performant-headless-toolkit' ), __( 'What', 'performant-headless-toolkit' ), __( 'Paths', 'performant-headless-toolkit' ), __( 'Tags', 'performant-headless-toolkit' ), __( 'State', 'performant-headless-toolkit' ), __( 'Answer', 'performant-headless-toolkit' ), ...( $active ? array( __( 'Actions', 'performant-headless-toolkit' ) ) : array() ) ) as $head ) {
 			echo '<th scope="col">' . esc_html( $head ) . '</th>';
 		}
 		echo '</tr></thead><tbody>';
 		foreach ( $rows as $row ) {
-			echo '<tr><td>' . esc_html( $this->time( (string) $row['created'] ) ) . '</td><td>' . $this->what( $row ) . '</td><td>' . $this->list_cell( (array) $row['paths'] ) . '</td><td>' . $this->list_cell( (array) $row['tags'] ) . '</td><td>' . esc_html( $this->state_text( $row ) ) . '</td><td>' . esc_html( $this->answer( $row ) ) . '</td>' . ( $active ? '<td>' . $this->retry_form( $row ) . '</td>' : '' ) . '</tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- the cells are escaped where they are built.
+			echo '<tr><td>' . esc_html( $this->time( (string) $row['created'] ) ) . '</td><td>' . $this->what( $row, $titles ) . '</td><td>' . $this->list_cell( (array) $row['paths'] ) . '</td><td>' . $this->list_cell( (array) $row['tags'] ) . '</td><td>' . esc_html( $this->state_text( $row ) ) . '</td><td>' . esc_html( $this->answer( $row ) ) . '</td>' . ( $active ? '<td>' . $this->retry_form( $row ) . '</td>' : '' ) . '</tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- the cells are escaped where they are built.
 		}
 		echo '</tbody></table>';
 	}
@@ -247,11 +238,65 @@ final class ActivityTab {
 	}
 
 	/**
+	 * The titles of the page's posts and terms, keyed by id: one query each. An id missing here no longer exists.
+	 *
+	 * @param array<int, array<string, mixed>> $rows The page's rows.
+	 * @return array{post: array<int, string>, term: array<int, string>}
+	 */
+	private function titles( array $rows ): array {
+		$ids    = array(
+			'post' => array(),
+			'term' => array(),
+		);
+		$titles = array(
+			'post' => array(),
+			'term' => array(),
+		);
+		foreach ( $rows as $row ) {
+			if ( isset( $ids[ $row['object_type'] ] ) ) {
+				$ids[ $row['object_type'] ][] = (int) $row['object_id'];
+			}
+		}
+		if ( $ids['post'] ) {
+			// A batch read, not get_post() per row: a deleted id would query once each, and an evicted cache entry would show as deleted.
+			$posts = get_posts(
+				array(
+					'post__in'               => $ids['post'],
+					'post_type'              => 'any',
+					'post_status'            => 'any',
+					'posts_per_page'         => count( $ids['post'] ),
+					'no_found_rows'          => true,
+					'update_post_meta_cache' => false,
+					'update_post_term_cache' => false,
+				)
+			);
+			foreach ( $posts as $post ) {
+				$titles['post'][ $post->ID ] = get_the_title( $post );
+			}
+		}
+		if ( $ids['term'] ) {
+			$terms = get_terms(
+				array(
+					'include'    => $ids['term'],
+					'taxonomy'   => array_keys( get_taxonomies() ),
+					'hide_empty' => false,
+				)
+			);
+			foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+				$titles['term'][ $term->term_id ] = (string) $term->name;
+			}
+		}
+
+		return $titles;
+	}
+
+	/**
 	 * The What cell, escaped: the reason and what it was about.
 	 *
-	 * @param array<string, mixed> $row The row.
+	 * @param array<string, mixed>                                      $row    The row.
+	 * @param array{post: array<int, string>, term: array<int, string>} $titles The page's titles, from titles().
 	 */
-	private function what( array $row ): string {
+	private function what( array $row, array $titles ): string {
 		$labels = array(
 			'publish'   => __( 'Published', 'performant-headless-toolkit' ),
 			'update'    => __( 'Updated', 'performant-headless-toolkit' ),
@@ -267,12 +312,10 @@ final class ActivityTab {
 		$id     = (int) $row['object_id'];
 
 		if ( 'post' === $row['object_type'] || 'term' === $row['object_type'] ) {
-			// Read from the primed caches: get_post() would query once for every id that is gone.
-			$object = wp_cache_get( $id, 'post' === $row['object_type'] ? 'posts' : 'terms' );
-			$title  = 'post' === $row['object_type'] && is_object( $object ) ? get_the_title( $id ) : ( is_object( $object ) && isset( $object->name ) ? (string) $object->name : '' );
-			$found  = is_object( $object );
+			$kind  = 'post' === $row['object_type'] ? 'post' : 'term';
+			$found = isset( $titles[ $kind ][ $id ] );
 			/* translators: %d: the id of a post or term that no longer exists. */
-			$out .= ': ' . esc_html( $found ? $title : sprintf( __( '(deleted) #%d', 'performant-headless-toolkit' ), $id ) );
+			$out .= ': ' . esc_html( $found ? $titles[ $kind ][ $id ] : sprintf( __( '(deleted) #%d', 'performant-headless-toolkit' ), $id ) );
 		} elseif ( 'all' === $reason ) {
 			$out = esc_html__( 'Everything', 'performant-headless-toolkit' ) . ( ! empty( $row['detail'] ) ? ': ' . esc_html( (string) $row['detail'] ) : '' );
 		} else {
