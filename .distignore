@@ -18,7 +18,11 @@ test-results
 composer.json
 composer.lock
 package.json
+examples/next-app-router/*.test.ts
+examples/next-app-router/package.json
 package-lock.json
+examples/next-app-router/*.test.ts
+examples/next-app-router/package.json
 phpcs.xml.dist
 phpstan.neon.dist
 phpunit.xml.dist
