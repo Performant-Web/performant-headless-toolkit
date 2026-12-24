@@ -17,13 +17,29 @@ To connect your frontend, open Tools → Headless Toolkit. Enter the frontend's 
 
 == External services ==
 
-Only after you press Test connection, this plugin makes two requests to the frontend address you saved: a signed POST to your revalidate route with a test body, and a GET to your preview route without a token. They carry no content and no personal data. Nothing is sent to us or to anyone else.
+This plugin connects only to the frontend address you saved, and only for the features you switch on. The frontend is your own site; its terms and privacy policy are yours.
+
+The change call: while "Refresh the frontend when content changes" is on, when public content changes, and when you use "Refresh everything", "Refresh a path", Retry, `wp performant-headless refresh` or `wp performant-headless retry`, the plugin sends a POST to your revalidate route. It carries the word `change` or `all`, the paths and tags of the public content that changed, and the time, signed with HMAC-SHA256; the secret itself is never sent. A busy, failing or unreachable frontend is retried four times (after 1 minute, 5 minutes, 30 minutes and 2 hours); a refusal is not retried.
+
+The test call: only after you press Test connection (or run `wp performant-headless test`), the plugin makes two requests to the frontend address you saved: a signed POST to your revalidate route with a test body (the word `test` and empty lists), and a GET to your preview route without a token. They carry no content and no personal data, and are never retried.
+
+Preview: while "Preview" is on, an editor who presses Preview is sent to your frontend's preview route with a link that opens that one draft for 15 minutes. Your frontend then reads the draft from `GET /wp-json/performant-headless/v1/preview` with that link's token; without a valid token it gets only an error.
+
+Visitors: while "Send visitors to the frontend" is on, a visitor of the WordPress address is sent to the same path and query on your frontend (302). Your frontend then sees that browser's request, as any site does.
+
+The redirect list: while "Publish the list of old and new addresses" is on, `GET /wp-json/performant-headless/v1/redirects` gives anyone the old and new addresses of public pages and the redirects you added.
+
+No personal data is sent. Nothing is sent to us or to anyone else, and there is no account with us.
 
 == Frequently Asked Questions ==
 
 = Why did my change reach the frontend a few minutes late? =
 
 Changes are sent by a background job, so saving never waits for your frontend. The job is queued at once and starts when your site's scheduler next runs, which can be a minute or more. Without Action Scheduler, WordPress's own scheduler starts it on the next page request, so a quiet site can wait until someone visits. If `DISABLE_WP_CRON` is set, the job waits for your server's own cron.
+
+= My frontend can't read previews or the redirect list =
+
+A security plugin, or any plugin that closes the REST API to logged-out requests, also closes the two routes your frontend reads: the preview route and the redirect list. Allow the `performant-headless/v1` namespace in that plugin's settings.
 
 = Uninstalling on a large network =
 
@@ -33,6 +49,7 @@ Deleting the plugin from a network removes each site's data in one request, whic
 
 = 0.1.0 =
 * In development.
+* readme: External services lists every call and route.
 * Two admin REST routes: a hand-made refresh of chosen paths and tags (or everything), sent at once, and Retry for failed changes.
 * Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
 * Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs.
