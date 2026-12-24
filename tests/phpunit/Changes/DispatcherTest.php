@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit\Tests\Changes;
 
 use Performant\HeadlessToolkit\Changes\Dispatcher;
 use Performant\HeadlessToolkit\Changes\Outbox;
+use Performant\HeadlessToolkit\Changes\Resolver;
 use Performant\HeadlessToolkit\Changes\Sender;
 use Performant\HeadlessToolkit\Changes\Watcher;
 use Performant\HeadlessToolkit\Connection;
@@ -43,6 +44,13 @@ class DispatcherTest extends LabTestCase {
 	 */
 	private int $flushes = 0;
 
+	/**
+	 * The connection of the last dispatcher built.
+	 *
+	 * @var Connection|null
+	 */
+	private $built_connection = null;
+
 	public function set_up() {
 		parent::set_up();
 		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
@@ -61,7 +69,10 @@ class DispatcherTest extends LabTestCase {
 		Dispatcher::use_flush( null );
 		Jobs::unschedule_all();
 		Jobs::use_runner( null );
-		$this->drop_tables();
+		// In the WP_IMPORTING process the real watcher still flushes on shutdown, after this: keep the table for it.
+		if ( ! defined( 'WP_IMPORTING' ) ) {
+			$this->drop_tables();
+		}
 		parent::tear_down();
 	}
 
@@ -104,7 +115,8 @@ class DispatcherTest extends LabTestCase {
 			)
 		);
 		$this->assertNotWPError( $saved );
-		$outbox = new Outbox();
+		$this->built_connection = $connection;
+		$outbox                 = new Outbox();
 		for ( $i = 1; $i <= $queued; $i++ ) {
 			$outbox->write(
 				array(
@@ -142,7 +154,8 @@ class DispatcherTest extends LabTestCase {
 		$this->assertSame( 0, $this->seen_at_flush );
 		$this->assertCount( 1, Lab::requests() );
 		$this->assertSame( 1, $this->count_state( 'sent' ) );
-		$this->assertSame( 3, (int) ( Lab::requests()[0]['timeout'] ?? 3 ) );
+		$this->assertArrayHasKey( 'timeout', Lab::requests()[0] );
+		$this->assertSame( 3, Lab::requests()[0]['timeout'] );
 	}
 
 	public function test_without_a_flush_function_no_post_is_made_and_the_job_is_scheduled() {
@@ -196,6 +209,7 @@ class DispatcherTest extends LabTestCase {
 
 		$this->assertSame( 0, $this->flushes );
 		$this->assertCount( 1, Lab::requests() );
+		$this->assertSame( 10, Lab::requests()[0]['timeout'] );
 	}
 
 	public function test_150_claimable_changes_send_one_batch_and_schedule_the_job_now() {
@@ -205,7 +219,9 @@ class DispatcherTest extends LabTestCase {
 		$this->dispatcher( 1, 150 )->dispatch();
 
 		$this->assertCount( 1, Lab::requests() );
-		$this->assertNotNull( Jobs::status( SendJob::NAME )['next'] );
+		$next = Jobs::status( SendJob::NAME )['next'];
+		$this->assertNotNull( $next );
+		$this->assertEqualsWithDelta( time(), (int) $next, 5 );
 	}
 
 	public function test_a_timeout_leaves_the_change_waiting_and_the_job_scheduled() {
@@ -215,7 +231,10 @@ class DispatcherTest extends LabTestCase {
 		$this->dispatcher( 1, 1 )->dispatch();
 
 		$this->assertSame( 1, $this->count_state( 'waiting' ) );
-		$this->assertNotNull( Jobs::status( SendJob::NAME )['next'] );
+		$this->assertSame( 3, Lab::requests()[0]['timeout'] );
+		$next_try = ( new Outbox() )->earliest_next_try();
+		$this->assertNotNull( $next_try );
+		$this->assertEqualsWithDelta( (int) $next_try, (int) Jobs::status( SendJob::NAME )['next'], 5 );
 	}
 
 	public function test_nothing_written_or_refresh_off_does_nothing() {
@@ -234,17 +253,149 @@ class DispatcherTest extends LabTestCase {
 		global $wpdb;
 		$this->spy( true );
 		$secret     = new Secret();
-		$connection = new Connection( $secret );
+		$connection = new Connection( $secret, static fn() => array() );
 		$sender     = $this->getMockBuilder( Sender::class )
 			->setConstructorArgs( array( $connection, $secret, new Outbox() ) )
 			->onlyMethods( array( 'send_batch' ) )
 			->getMock();
 		$sender->method( 'send_batch' )->willThrowException( new \RuntimeException( 'boom' ) );
 
+		// The sender is the mock; the dispatcher's own connection is the one the helper saved.
 		$this->dispatcher( 1, 1, true, $sender )->dispatch();
+		$this->assertTrue( $this->built_connection->is_active( 'refresh' ) );
 
 		$this->assertNotNull( Jobs::status( SendJob::NAME )['next'] );
 		$this->assertSame( 1, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}perfheadless_log WHERE type = 'dispatch' AND message LIKE '%boom%'" ) );
+	}
+
+	/**
+	 * Save a published post 123 in a category, through a real watcher, and return a dispatcher for it.
+	 *
+	 * @param array<string, int> $ids Receives 'cat'.
+	 */
+	private function saved_post_123( array &$ids = array() ): Dispatcher {
+		$secret     = new Secret();
+		$connection = new Connection( $secret, static fn() => array() );
+		$this->assertNotWPError(
+			$connection->save(
+				array(
+					'frontend_url' => Lab::url(),
+					'secret'       => self::SECRET,
+					'refresh_on'   => true,
+				)
+			)
+		);
+		$this->set_permalink_structure( '/%postname%/' );
+		create_initial_taxonomies();
+		update_option( 'show_on_front', 'posts' );
+		update_option( 'page_for_posts', 0 );
+		Resolver::flush();
+		$watcher = new Watcher( $connection );
+		$watcher->register();
+		$ids['cat'] = self::factory()->category->create( array( 'slug' => 'news' ) );
+		wp_insert_post(
+			array(
+				'import_id'     => 123,
+				'post_name'     => 'hello',
+				'post_title'    => 'Hello',
+				'post_status'   => 'publish',
+				'post_category' => array( $ids['cat'] ),
+			)
+		);
+		$watcher->flush();
+		$outbox = new Outbox();
+		$sender = new Sender( $connection, $secret, $outbox );
+
+		return new Dispatcher( $watcher, $connection, $sender, new SendJob( $connection, $sender, $outbox ) );
+	}
+
+	public function test_post_123_is_sent_with_the_exact_paths_and_tags() {
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$this->spy( true );
+		$ids = array();
+
+		$this->saved_post_123( $ids )->dispatch();
+
+		$this->assertCount( 1, Lab::requests() );
+		$body = json_decode( Lab::requests()[0]['body'], true );
+		$this->assertSame( array( '/hello/', '/', '/category/news/' ), $body['paths'] );
+		$this->assertSame( array( 'post-123', 'type-post', 'term-' . $ids['cat'] ), $body['tags'] );
+		global $wpdb;
+		$row = $wpdb->get_row( "SELECT state, code FROM {$wpdb->prefix}perfheadless_changes", ARRAY_A );
+		$this->assertSame( 'sent', $row['state'] );
+		$this->assertSame( 200, (int) $row['code'] );
+	}
+
+	public function test_without_a_flush_function_the_job_run_makes_the_post_and_the_change_is_sent() {
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		Dispatcher::use_flush( null );
+
+		$this->dispatcher( 1, 1 )->dispatch();
+		$this->assertCount( 0, Lab::requests() );
+		$connection = $this->built_connection;
+		$outbox     = new Outbox();
+		$job        = new SendJob( $connection, new Sender( $connection, new Secret(), $outbox ), $outbox );
+		$job->run( time() + 20 );
+
+		$this->assertCount( 1, Lab::requests() );
+		$this->assertSame( 1, $this->count_state( 'sent' ) );
+	}
+
+	/**
+	 * With WP_IMPORTING defined (it cannot be undefined, so a process of its own).
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_wp_importing_makes_no_post_and_schedules_the_job() {
+		define( 'WP_IMPORTING', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- WordPress's own constant.
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$this->spy( true );
+
+		$this->dispatcher( 1, 1 )->dispatch();
+
+		$this->assertSame( 0, $this->flushes );
+		$this->assertCount( 0, Lab::requests() );
+		$this->assertNotNull( Jobs::status( SendJob::NAME )['next'] );
+	}
+
+	public function test_nothing_written_or_refresh_off_runs_none_of_our_queries() {
+		global $wpdb;
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$this->spy( true );
+		$idle               = $this->dispatcher( 0, 1 );
+		$off                = $this->dispatcher( 1, 1, false );
+		$wpdb->save_queries = true;
+		$wpdb->queries      = array();
+
+		$idle->dispatch();
+		$off->dispatch();
+
+		$ours               = array_filter(
+			$wpdb->queries,
+			static fn( $q ) => false !== strpos( $q[0], 'perfheadless_' )
+		);
+		$wpdb->save_queries = false;
+		$this->assertSame( array(), array_values( $ours ) );
+	}
+
+	public function test_a_save_stays_within_the_query_budget() {
+		global $wpdb;
+		Lab::answer( '/api/revalidate', array( '200' ) );
+		$this->spy( true );
+		$dispatcher         = $this->dispatcher( 1, 1 );
+		$wpdb->save_queries = true;
+		$wpdb->queries      = array();
+
+		$dispatcher->dispatch();
+
+		$ours               = array_filter(
+			$wpdb->queries,
+			static fn( $q ) => false !== strpos( $q[0], 'perfheadless_changes' )
+		);
+		$wpdb->save_queries = false;
+		// SPEC §10: 3 queries on the changes table (read, claim, record), 4 with a waiting change; the state write is an option.
+		$this->assertLessThanOrEqual( 3, count( $ours ), implode( "\n", array_column( $ours, 0 ) ) );
 	}
 
 	public function test_send_manual_returns_the_sent_row(): void {
