@@ -204,9 +204,106 @@ class SenderTest extends LabTestCase {
 	public function test_other_answer_keeps_a_200_character_excerpt() {
 		$sender = $this->sender();
 		$this->queue();
-		Lab::answer( '/api/revalidate', array( '400' ) );
+		Lab::answer( '/api/revalidate', array( '400-long' ) );
+
 		$sender->send_batch( 5 );
-		$this->assertSame( 'HTTP 400: ', $this->rows()[0]['detail'] );
+
+		$this->assertSame( 'HTTP 400: ' . str_repeat( 'a', 200 ), $this->rows()[0]['detail'] );
+	}
+
+	/**
+	 * Addresses in each range of F1 rule 4, and names that resolve to one of them.
+	 *
+	 * @return array<string, array{0: string, 1: array<string, string[]>}> URL and the names' addresses.
+	 */
+	public function refused_addresses(): array {
+		return array(
+			'127.0.0.2'       => array( 'https://127.0.0.2', array() ),
+			'10.0.0.5'        => array( 'https://10.0.0.5', array() ),
+			'172.16.0.1'      => array( 'https://172.16.0.1', array() ),
+			'192.168.1.1'     => array( 'https://192.168.1.1', array() ),
+			'100.64.0.1'      => array( 'https://100.64.0.1', array() ),
+			'169.254.169.254' => array( 'https://169.254.169.254', array() ),
+			'0.0.0.0'         => array( 'https://0.0.0.0', array() ),
+			'224.0.0.1'       => array( 'https://224.0.0.1', array() ),
+			'::1'             => array( 'https://[::1]', array() ),
+			'fe80::1'         => array( 'https://[fe80::1]', array() ),
+			'fc00::1'         => array( 'https://[fc00::1]', array() ),
+			'fd00::1'         => array( 'https://[fd00::1]', array() ),
+			'::'              => array( 'https://[::]', array() ),
+			'ff02::1'         => array( 'https://[ff02::1]', array() ),
+			'::ffff:10.0.0.5' => array( 'https://[::ffff:10.0.0.5]', array() ),
+			'name 10.0.0.5'   => array(
+				'https://front.example.com',
+				array( 'front.example.com' => array( '10.0.0.5' ) ),
+			),
+			'name mixed'      => array(
+				'https://front.example.com',
+				array( 'front.example.com' => array( '93.184.216.34', '10.0.0.5' ) ),
+			),
+		);
+	}
+
+	/**
+	 * Rule 4 before a call: the change fails as unsafe and no request is made.
+	 *
+	 * @dataProvider refused_addresses
+	 * @param string                  $url   Saved frontend address.
+	 * @param array<string, string[]> $names Name => addresses for the fake resolver.
+	 */
+	public function test_an_address_in_a_refused_range_is_unsafe_and_makes_no_request( string $url, array $names ) {
+		$sender = $this->sender();
+		$this->queue();
+		update_option(
+			Settings::OPTION,
+			array_merge( Settings::get(), array( 'frontend_url' => $url ) )
+		);
+		$this->dns = $names;
+
+		$sender->send_batch( 5 );
+
+		$row = $this->rows()[0];
+		$this->assertSame( 'failed', $row['state'] );
+		$this->assertSame( 'unsafe', $row['kind'] );
+		$this->assertStringContainsString( 'private or local', $row['detail'] );
+		$this->assertCount( 0, Lab::requests() );
+		$this->assertSame( 'unsafe', Settings::state()['last_call']['kind'] );
+	}
+
+	public function test_the_own_host_is_not_checked_by_rule_4_and_is_sent_to() {
+		$sender = $this->sender();
+		$this->queue();
+		Lab::answer( '/api/revalidate', array( '200' ) );
+
+		$sender->send_batch( 5 );
+
+		$this->assertCount( 1, Lab::requests() );
+		$this->assertSame( 'ok', $this->rows()[0]['kind'] );
+	}
+
+	public function test_the_own_host_on_another_port_is_unsafe_and_makes_no_request() {
+		$sender = $this->sender();
+		$this->queue();
+		update_option(
+			Settings::OPTION,
+			array_merge( Settings::get(), array( 'frontend_url' => 'https://' . wp_parse_url( home_url(), PHP_URL_HOST ) . ':3000' ) )
+		);
+
+		$sender->send_batch( 5 );
+
+		$row = $this->rows()[0];
+		$this->assertSame( 'unsafe', $row['kind'] );
+		$this->assertCount( 0, Lab::requests() );
+	}
+
+	public function test_a_first_retryable_answer_schedules_the_next_try_a_minute_on() {
+		$sender = $this->sender();
+		$this->queue();
+		Lab::answer( '/api/revalidate', array( '500' ) );
+
+		$sender->send_batch( 5 );
+
+		$this->assertSame( $this->now + 60, $this->outbox()->earliest_next_try() );
 	}
 
 	public function test_kind_of() {
@@ -217,25 +314,6 @@ class SenderTest extends LabTestCase {
 		$this->assertSame( 'retryable', Sender::kind_of( 408, '' ) );
 		$this->assertSame( 'other', Sender::kind_of( 400, '' ) );
 		$this->assertSame( 'other', Sender::kind_of( 304, '' ) );
-	}
-
-	public function test_a_name_that_turned_private_is_unsafe_and_makes_no_request() {
-		$sender = $this->sender();
-		$this->queue();
-		update_option(
-			Settings::OPTION,
-			array_merge( Settings::get(), array( 'frontend_url' => 'https://front.example.com' ) )
-		);
-		$this->dns['front.example.com'] = array( '10.0.0.5' );
-
-		$sender->send_batch( 5 );
-
-		$row = $this->rows()[0];
-		$this->assertSame( 'failed', $row['state'] );
-		$this->assertSame( 'unsafe', $row['kind'] );
-		$this->assertStringContainsString( 'private or local', $row['detail'] );
-		$this->assertCount( 0, Lab::requests() );
-		$this->assertSame( 'unsafe', Settings::state()['last_call']['kind'] );
 	}
 
 	public function test_a_name_that_cannot_be_found_waits() {
