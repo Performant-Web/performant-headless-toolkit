@@ -270,6 +270,17 @@ class RestTest extends LabTestCase {
 		$this->assertCount( 0, Lab::requests() );
 	}
 
+	public function test_refresh_without_the_changes_table_is_500_and_sends_nothing() {
+		$this->connect_refresh();
+		global $wpdb;
+		$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . 'perfheadless_changes' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL
+		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( '/hello/' ) ) );
+		$this->assertSame( 500, $r->get_status() );
+		$this->assertSame( 'perfheadless_no_table', $r->as_error()->get_error_code() );
+		$this->assertNotSame( '', $r->as_error()->get_error_message() );
+		$this->assertCount( 0, Lab::requests() );
+	}
+
 	public function test_retry_failed_and_ids() {
 		$this->connect_refresh();
 		$this->insert_change( 'failed' );
