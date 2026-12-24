@@ -78,3 +78,78 @@ export function revalidateCalls( change: Change ): RevalidateCall[] {
 		...change.tags.map( ( tag ): RevalidateCall => [ 'tag', tag ] ),
 	];
 }
+
+export const PREVIEW_COOKIE = 'perfheadless_preview';
+export const PREVIEW_EXPIRED =
+	'This preview link has expired. Press Preview again in WordPress.';
+
+export type Preview =
+	| { ok: true; post: Record< string, unknown >; path: string; expires: number }
+	| { ok: false; expired: boolean; status: number };
+
+export function previewUrl( wordpressUrl: string, token: string ): string {
+	if ( ! wordpressUrl ) {
+		throw new Error( 'WORDPRESS_URL is not set' );
+	}
+	const base = wordpressUrl.replace( /\/+$/, '' );
+	return `${ base }/wp-json/performant-headless/v1/preview?token=${ encodeURIComponent( token ) }`;
+}
+
+function isObject( value: unknown ): value is Record< string, unknown > {
+	return typeof value === 'object' && value !== null && ! Array.isArray( value );
+}
+
+/**
+ * Reads a draft from WordPress with a preview token. Takes the cookie value as an
+ * argument so this file needs nothing from Next.js. In a Server Component:
+ *
+ *   const { isEnabled } = await draftMode();
+ *   const token = ( await cookies() ).get( PREVIEW_COOKIE )?.value;
+ *   if ( isEnabled ) {
+ *     const p = await readPreview( token, process.env.WORDPRESS_URL );
+ *     if ( ! p.ok && p.expired ) { /* show PREVIEW_EXPIRED *\/ }
+ *   }
+ */
+export async function readPreview(
+	token: string | undefined,
+	wordpressUrl: string | undefined,
+	fetchFn: typeof fetch = fetch
+): Promise< Preview > {
+	if ( ! token ) {
+		return { ok: false, expired: false, status: 401 };
+	}
+	let response: Response;
+	try {
+		response = await fetchFn( previewUrl( wordpressUrl ?? '', token ), {
+			cache: 'no-store',
+			headers: { accept: 'application/json' },
+		} );
+	} catch {
+		return { ok: false, expired: false, status: 0 };
+	}
+	const failed = { ok: false as const, expired: false, status: response.status };
+	let data: unknown;
+	try {
+		data = await response.json();
+	} catch {
+		return failed;
+	}
+	if ( ! isObject( data ) ) {
+		return failed;
+	}
+	if ( response.status === 401 && data.code === 'perfheadless_token_expired' ) {
+		return { ok: false, expired: true, status: 401 };
+	}
+	// The path must be one of WordPress's own (a single leading slash), so the
+	// redirect can never leave the frontend, even after a wrong answer.
+	if (
+		response.status === 200 &&
+		isObject( data.post ) &&
+		typeof data.path === 'string' &&
+		/^\/(?![/\\])/.test( data.path ) &&
+		Number.isInteger( data.expires )
+	) {
+		return { ok: true, post: data.post, path: data.path, expires: data.expires as number };
+	}
+	return failed;
+}

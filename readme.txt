@@ -41,6 +41,10 @@ Changes are sent by a background job, so saving never waits for your frontend. T
 
 A security plugin, or any plugin that closes the REST API to logged-out requests, also closes the two routes your frontend reads: the preview route and the redirect list. Allow the `performant-headless/v1` namespace in that plugin's settings.
 
+= How do I set up previews on my frontend? =
+
+Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and copy `app/api/draft/route.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository. The route reads the draft with the preview link's token, keeps the token in an HTTP-only cookie until the link expires, switches Draft Mode on, and sends the editor to the page's path.
+
 = Uninstalling on a large network =
 
 Deleting the plugin from a network removes each site's data in one request, which can be too much for a very large network. Run `wp performant-headless cleanup --network` first: it does for each site what uninstall does (a site with "Keep data" keeps its tables), 100 sites at a time. Until you delete the plugin or activate it again, the plugin does nothing on the network and its screen shows one line saying the data was removed.
@@ -67,6 +71,7 @@ The example files for the App Router (the revalidate route and its signature che
 * The frontend can ask WordPress for a draft: `GET /performant-headless/v1/preview?token=` answers a valid preview link with the post as its editor sees it (the editor's newer autosave included) and the path it will have; anything else gets a plain error, and nothing is shown without a valid link.
 * The frontend can read the redirect list: `GET /performant-headless/v1/redirects` answers anyone while redirects are switched on, with an ETag and a 304 for an unchanged list. The list is rebuilt after any change to the redirects (and on activation when some are kept) and the frontend is told when it changes.
 * When a published page's address changes, a permanent redirect from the old address to the new one is recorded (whether or not the site is connected), without chains or loops; deleting a post for good removes its automatic redirects. At most 5,000 redirects (filter `perfheadless_max_redirects`); one over the limit is skipped and noted in the event log, and the status header says the limit is reached.
+* Examples: the Next.js draft handler (`app/api/draft/route.ts`) and the preview reader in `lib/performant-headless.ts`, with a Node test.
 * Admins can add and delete redirects through `POST /performant-headless/v1/redirects` and `DELETE /performant-headless/v1/redirects/<id>`.
 * Previews: an editor who previews a post of a type shown in the REST API is sent to the frontend's preview route with a signed link that works for 15 minutes, for that post only. Nothing is stored.
 * WP-CLI: `wp performant-headless status`, `test`, `refresh [<path>…] [--tag=<tag>…] [--all]`, `list [--state=<state>] [--format=table|json|csv]`, `retry` and `redirects list|add|delete` and `redirects import <file> [--dry-run]` (a CSV with the header `source,destination,permanent`; rows that fail the redirect rules or repeat a source are skipped and listed with their line number; the list is rebuilt once). Exit 0 on success, 1 when a call failed, the site is not connected, refresh is off or a table is missing, 2 for a refused argument; nothing prints the secret.
