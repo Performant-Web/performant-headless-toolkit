@@ -244,11 +244,43 @@ class StatusTest extends WP_UnitTestCase {
 	public function test_a_red_line_makes_no_redirects_query() {
 		$this->connect( array( 'refresh_on' => true ) );
 		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
-		global $wpdb;
-		$before = count( (array) $wpdb->queries );
-		$this->status();
-		$joined = implode( "\n", array_map( 'strval', array_column( array_slice( (array) $wpdb->queries, $before ), 0 ) ) );
-		$this->assertStringNotContainsString( 'perfheadless_redirects', $joined );
+		$sql = $this->status_sql();
+		$this->assertStringNotContainsString( 'perfheadless_redirects', implode( "\n", $sql ) );
+	}
+
+	/**
+	 * The SQL one status() call runs.
+	 *
+	 * @return string[]
+	 */
+	private function status_sql(): array {
+		return $this->sql_during(
+			function () {
+				$this->status();
+			}
+		);
+	}
+
+	/**
+	 * The SQL run while $run executes. Uses the 'query' filter, because
+	 * $wpdb->queries is filled only when SAVEQUERIES is defined, and it is not here.
+	 *
+	 * @param callable $run The code to run.
+	 * @return string[]
+	 */
+	private function sql_during( callable $run ): array {
+		$seen    = array();
+		$collect = function ( $query ) use ( &$seen ) {
+			$seen[] = (string) $query;
+			return $query;
+		};
+		add_filter( 'query', $collect );
+		try {
+			$run();
+		} finally {
+			remove_filter( 'query', $collect );
+		}
+		return $seen;
 	}
 
 	private function seed( string $state, int $n = 1, array $extra = array() ): void {
@@ -336,17 +368,17 @@ class StatusTest extends WP_UnitTestCase {
 	}
 
 	public function test_not_connected_or_red_makes_no_query_on_the_changes_table() {
-		global $wpdb;
-		$wpdb->queries = array();
-		$before        = $wpdb->num_queries;
-		$this->status();
-		$this->assertStringNotContainsString( 'perfheadless_changes', implode( ' ', array_column( (array) $wpdb->queries, 0 ) ) );
-
+		// Positive control: a connected, non-red header does read the changes table, so the collector is working.
 		$this->connect( array( 'refresh_on' => true ) );
+		$sql = $this->status_sql();
+		$this->assertStringContainsString( 'perfheadless_changes', implode( "\n", $sql ) );
+
 		Settings::update_state( $this->call( 'refused' ) );
-		$wpdb->queries = array();
-		$this->status();
-		$this->assertStringNotContainsString( 'perfheadless_changes', implode( ' ', array_column( (array) $wpdb->queries, 0 ) ) );
-		$this->assertGreaterThanOrEqual( $before, $wpdb->num_queries );
+		$sql = $this->status_sql();
+		$this->assertStringNotContainsString( 'perfheadless_changes', implode( "\n", $sql ) );
+
+		$this->connection()->disconnect();
+		$sql = $this->status_sql();
+		$this->assertStringNotContainsString( 'perfheadless_changes', implode( "\n", $sql ) );
 	}
 }
