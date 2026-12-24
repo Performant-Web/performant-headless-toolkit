@@ -217,6 +217,23 @@ class StatusTest extends WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * One INSERT of $rows redirects, for a table far over the cap. Store::add() would be too slow for this many.
+	 *
+	 * @param int $rows How many redirects to store.
+	 */
+	private function bulk_redirects( int $rows ): void {
+		global $wpdb;
+		Lifecycle::ensure();
+		$table = Lifecycle::table( 'perfheadless_redirects' );
+		$wpdb->query( "DELETE FROM {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$values = array();
+		for ( $i = 1; $i <= $rows; $i++ ) {
+			$values[] = $wpdb->prepare( '(%s, %s, %s, %s, 0, %s, 0, %s)', md5( "/old-$i" ), "/old-$i", "/new-$i", md5( "/new-$i" ), 'manual', '2026-01-01 00:00:00' );
+		}
+		$wpdb->query( "INSERT INTO {$table} (source_hash, source, destination, destination_hash, permanent, origin, object_id, created) VALUES " . implode( ',', $values ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+	}
+
 	public function tear_down() {
 		remove_all_filters( 'perfheadless_max_redirects' );
 		parent::tear_down();
@@ -244,10 +261,20 @@ class StatusTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_red_line_makes_no_redirects_query() {
+		$this->bulk_redirects( 6000 );
 		$this->connect( array( 'refresh_on' => true ) );
 		Settings::update_state( array( 'last_call' => array( 'kind' => 'refused' ) ) );
+		$this->assertSame( 'red', $this->status()['colour'] );
 		$sql = $this->status_sql();
 		$this->assertStringNotContainsString( 'perfheadless_redirects', implode( "\n", $sql ) );
+	}
+
+	public function test_the_cap_line_reads_the_redirects_table_when_no_red_line_matches() {
+		// Positive control: with no red line and the cap reached, the same collector sees the COUNT.
+		$this->fill_redirects( 3, 3 );
+		$this->assertSame( 'amber', $this->status()['colour'] );
+		$sql = $this->status_sql();
+		$this->assertStringContainsString( 'perfheadless_redirects', implode( "\n", $sql ) );
 	}
 
 	/**
