@@ -198,6 +198,9 @@ class RedirectsTabTest extends LabTestCase {
 		$this->seed( 5000 );
 		$_GET   = array( 'tab' => 'redirects' );
 		$screen = new Screen();
+		// WordPress's own reads (the theme, the network's plugins; it loads the latter on every request) are not ours to count (SPEC §10).
+		wp_get_theme()->get( 'Name' );
+		get_site_option( 'active_sitewide_plugins' );
 		$before = $wpdb->num_queries;
 		ob_start();
 		$screen->render();

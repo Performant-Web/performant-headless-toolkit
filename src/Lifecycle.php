@@ -101,6 +101,15 @@ final class Lifecycle {
 	}
 
 	/**
+	 * Keep the data when the plugin is deleted, or not. The one setter, for the screen and the REST route.
+	 *
+	 * @param bool $keep Whether to keep it.
+	 */
+	public static function set_keep_data( bool $keep ): void {
+		update_option( self::KEEP_DATA_OPTION, $keep, false );
+	}
+
+	/**
 	 * Make sure this site's tables exist at the current schema version. The one call made before writing to a
 	 * table, and on load of the screen and WP-CLI; never on a front-end page load.
 	 *

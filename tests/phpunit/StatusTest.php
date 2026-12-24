@@ -8,7 +8,9 @@
 namespace Performant\HeadlessToolkit\Tests;
 
 use Performant\HeadlessToolkit\Connection;
+use Performant\HeadlessToolkit\Core\Events;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Redirects\Map;
 use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use Performant\HeadlessToolkit\Status;
@@ -380,5 +382,109 @@ class StatusTest extends WP_UnitTestCase {
 		$this->connection()->disconnect();
 		$sql = $this->status_sql();
 		$this->assertStringNotContainsString( 'perfheadless_changes', implode( "\n", $sql ) );
+	}
+
+	private function seed_diagnostics(): void {
+		global $wpdb;
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update( array( 'frontend_url' => 'https://front-9f3.example.org' ) );
+		foreach ( array( 'failed', 'failed' ) as $i => $state ) {
+			$wpdb->insert(
+				$wpdb->prefix . 'perfheadless_changes',
+				array(
+					'created'     => gmdate( 'Y-m-d H:i:s' ),
+					'state'       => $state,
+					'reason'      => 'save',
+					'object_type' => 'post',
+					'object_id'   => 3000 + $i,
+					'paths'       => '["/hello/"]',
+					'tags'        => '["post-123"]',
+				)
+			);
+		}
+		update_option( Map::MAP_OPTION, '{"version":"x","count":3,"redirects":{}}', false );
+		for ( $i = 0; $i < 25; $i++ ) {
+			Events::record(
+				'http',
+				array(
+					'code'  => 'c' . $i,
+					'path'  => '/hello/',
+					'tag'   => 'post-123',
+					'token' => 'tok-SECRET-xyz',
+				),
+				'failure',
+				'Failed /hello/ post-123 tok-SECRET-xyz'
+			);
+		}
+	}
+
+	public function test_diagnostics_holds_the_facts_and_none_of_the_private_things() {
+		$this->seed_diagnostics();
+		$status = new Status( $this->connection() );
+		$text   = $status->diagnostics();
+		$parts  = wp_parse_url( home_url() );
+
+		$this->assertStringStartsWith( '### Performant Headless Toolkit diagnostics', $text );
+		$this->assertStringContainsString( 'Connected: yes', $text );
+		$this->assertStringContainsString( 'refresh on', $text );
+		$this->assertStringContainsString( 'failed 2', $text );
+		$this->assertStringContainsString( 'Redirects: 3', $text );
+		$this->assertStringContainsString( 'Site: ' . $parts['scheme'] . '://' . $parts['host'] . "\n", $text );
+		$this->assertSame( 20, preg_match_all( '/^  \d{4}-\d\d-\d\d [\d:]+ UTC http failure c\d+$/m', $text, $m ) );
+		$this->assertStringContainsString( 'failure c24', $text );
+		$this->assertLessThan( strpos( $text, 'c23' ), strpos( $text, 'c24' ) );
+		foreach ( array( self::SECRET, 'front-9f3', '/hello/', 'post-123', 'tok-SECRET-xyz' ) as $private ) {
+			$this->assertStringNotContainsString( $private, $text );
+		}
+
+		$info   = $status->site_health( array() );
+		$fields = wp_json_encode( $info );
+		$this->assertArrayHasKey( 'performant-headless-toolkit', $info );
+		$this->assertSame( 'refresh on', explode( ', ', $info['performant-headless-toolkit']['fields']['switches']['value'] )[1] );
+		$this->assertStringContainsString( 'failed 2', $info['performant-headless-toolkit']['fields']['changes']['value'] );
+		$this->assertArrayHasKey( 'lastcall', $info['performant-headless-toolkit']['fields'] );
+		foreach ( array( self::SECRET, 'front-9f3', '/hello/', 'post-123', 'tok-SECRET-xyz' ) as $private ) {
+			$this->assertStringNotContainsString( $private, (string) $fields );
+		}
+	}
+
+	public function test_a_redirected_call_does_not_put_the_address_in_problems() {
+		$this->seed_diagnostics();
+		Settings::update_state(
+			array(
+				'last_call' => array(
+					'kind'  => 'redirected',
+					'error' => 'https://elsewhere.example.net/x',
+					'code'  => 301,
+					'time'  => 1700000000,
+				),
+			)
+		);
+		$text = ( new Status( $this->connection() ) )->diagnostics();
+
+		$this->assertStringContainsString( 'Problems: The frontend answered with a redirect to [address]', $text );
+		$this->assertStringNotContainsString( 'elsewhere', $text );
+		$this->assertStringContainsString( 'Last call: redirected 301 2023-11-14 22:13:20 UTC', $text );
+	}
+
+	public function test_missing_tables_still_give_a_block_with_the_red_line() {
+		global $wpdb;
+		foreach ( Lifecycle::TABLES as $name ) {
+			$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . $name ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		}
+		delete_option( Lifecycle::VERSION_OPTION );
+		Settings::update_state( array( 'table_error' => 'Cannot create' ) );
+		$break  = static fn( $query ) => str_contains( $query, 'CREATE TABLE' ) ? str_replace( 'CREATE TABLE', 'CREATE TABL', $query ) : $query;
+		add_filter( 'query', $break );
+		$status = new Status( $this->connection() );
+		$text   = $status->diagnostics();
+		$info   = $status->site_health( array() );
+		remove_filter( 'query', $break );
+
+		$this->assertStringContainsString( "Problems: The plugin's tables could not be created: Cannot create", $text );
+		$this->assertStringContainsString( 'Redirects: 0', $text );
+		$this->assertStringContainsString( 'queued 0', $text );
+		$this->assertArrayHasKey( 'problems', $info['performant-headless-toolkit']['fields'] );
+		Lifecycle::ensure();
 	}
 }

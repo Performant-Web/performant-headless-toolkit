@@ -44,6 +44,8 @@
 		area.insertAdjacentElement( 'afterend', button );
 	};
 	document
-		.querySelectorAll( 'textarea[id^="perfheadless-example-"]' )
+		.querySelectorAll(
+			'textarea[id^="perfheadless-example-"], #perfheadless-diagnostics'
+		)
 		.forEach( addCopyButton );
 } )();

@@ -43,6 +43,7 @@ final class Plugin {
 		}
 		if ( is_admin() ) {
 			( new Admin\Screen() )->register();
+			add_filter( 'debug_information', array( new Status( new Connection( new Secret() ) ), 'site_health' ) );
 		}
 
 		/**

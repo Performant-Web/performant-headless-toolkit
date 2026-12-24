@@ -21,7 +21,7 @@ final class Screen {
 
 	public const SLUG = 'performant-headless-toolkit';
 
-	private const ACTIONS = array( 'perfheadless_save', 'perfheadless_test', 'perfheadless_disconnect', ...RedirectsTab::ACTIONS, ...ActivityTab::ACTIONS );
+	private const ACTIONS = array( 'perfheadless_save', 'perfheadless_test', 'perfheadless_disconnect', Foot::ACTION, ...RedirectsTab::ACTIONS, ...ActivityTab::ACTIONS );
 
 	private const SWITCHES = array( 'preview_on', 'refresh_on', 'redirects_on', 'public_redirect_on' );
 
@@ -139,6 +139,8 @@ final class Screen {
 			$this->save();
 		} elseif ( 'perfheadless_test' === $action ) {
 			$this->test();
+		} elseif ( Foot::ACTION === $action ) {
+			$this->result = Foot::handle();
 		} elseif ( in_array( $action, RedirectsTab::ACTIONS, true ) ) {
 			$this->result = RedirectsTab::handle( $action ) + array( 'tab' => 'redirects' );
 		} elseif ( in_array( $action, ActivityTab::ACTIONS, true ) ) {
@@ -199,7 +201,8 @@ final class Screen {
 			echo '<div class="notice notice-info inline"><p>' . esc_html__( "The plugin's data was removed from this network. Delete the plugin, or activate it again to start over.", 'performant-headless-toolkit' ) . '</p></div></div>';
 			return;
 		}
-		$header = ( new Status( $this->connection ) )->header();
+		$status = new Status( $this->connection );
+		$header = $status->header();
 
 		echo '<div class="wrap"><h1>' . esc_html__( 'Headless Toolkit', 'performant-headless-toolkit' ) . '</h1>';
 		$this->render_header( $header );
@@ -220,6 +223,7 @@ final class Screen {
 		} else {
 			$this->render_connection();
 		}
+		( new Foot( $this->connection ) )->render( $tab, $header, $status->known_counts() );
 		echo '</div>';
 	}
 

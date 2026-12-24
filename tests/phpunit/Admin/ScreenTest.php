@@ -76,6 +76,63 @@ class ScreenTest extends LabTestCase {
 		}
 	}
 
+	private function keep_fields(): array {
+		return array(
+			'perfheadless_action' => 'perfheadless_keep_data',
+			'keep_data'           => '1',
+		);
+	}
+
+	private function autoload( string $option ): string {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- reading the options table's own column.
+		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM $wpdb->options WHERE option_name = %s", $option ) );
+	}
+
+	public function test_every_tab_has_the_foot(): void {
+		foreach ( array( 'connection', 'activity', 'redirects' ) as $tab ) {
+			$_GET['tab'] = $tab;
+			$html        = $this->html( new Screen() );
+			$this->assertStringContainsString( 'name="keep_data"', $html, $tab );
+			$this->assertStringContainsString( 'id="perfheadless-diagnostics"', $html, $tab );
+			$this->assertStringContainsString( 'Copy diagnostics', $html, $tab );
+		}
+		unset( $_GET['tab'] );
+	}
+
+	public function test_keep_data_is_saved_with_autoload_off_and_cleared(): void {
+		$screen = $this->post(
+			array(
+				'perfheadless_action' => 'perfheadless_keep_data',
+				'keep_data'           => '1',
+				'tab'                 => 'redirects',
+			)
+		);
+		$this->assertTrue( (bool) get_option( Lifecycle::KEEP_DATA_OPTION ) );
+		$this->assertContains( $this->autoload( Lifecycle::KEEP_DATA_OPTION ), array( 'no', 'off' ) );
+		$this->assertStringContainsString( 'Saved.', $this->html( $screen ) );
+
+		$this->post( array( 'perfheadless_action' => 'perfheadless_keep_data' ) );
+		$this->assertFalse( (bool) get_option( Lifecycle::KEEP_DATA_OPTION ) );
+	}
+
+	public function test_keep_data_with_a_bad_nonce_or_a_subscriber_changes_nothing(): void {
+		try {
+			$this->post( $this->keep_fields(), false );
+		} catch ( \WPDieException $e ) {
+			unset( $e );
+		}
+		$this->assertFalse( get_option( Lifecycle::KEEP_DATA_OPTION ) );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->expectException( \WPDieException::class );
+		try {
+			$this->post( $this->keep_fields() );
+		} finally {
+			$this->assertFalse( get_option( Lifecycle::KEEP_DATA_OPTION ) );
+		}
+	}
+
 	public function test_a_subscriber_cannot_save(): void {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
 		$this->expectException( \WPDieException::class );
@@ -237,6 +294,9 @@ class ScreenTest extends LabTestCase {
 		$this->seed_rows( 51 );
 		$_GET   = array( 'tab' => 'activity' );
 		$screen = new Screen();
+		// WordPress's own reads (the theme, the network's plugins; it loads the latter on every request) are not ours to count (SPEC §10).
+		wp_get_theme()->get( 'Name' );
+		get_site_option( 'active_sitewide_plugins' );
 		$before = $wpdb->num_queries;
 		$this->html( $screen );
 		$used = $wpdb->num_queries - $before;
