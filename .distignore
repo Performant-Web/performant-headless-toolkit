@@ -36,6 +36,11 @@ bin
 docker
 .check-logs
 
+# The Next.js example files are text for the owner to copy; WordPress never loads them. The
+# WordPress.org readiness check refuses an examples/ folder in the zip (dev-files), so they
+# stay out of it until the Connection tab's "Frontend code" section needs them.
+examples
+
 # The developer run checks out the factory and writes sandbox stubs next to the plugin;
 # Plugin Check builds the dist from the live checkout (Fable as Developer, 12-14).
 _factory/

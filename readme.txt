@@ -45,6 +45,10 @@ A security plugin, or any plugin that closes the REST API to logged-out requests
 
 Deleting the plugin from a network removes each site's data in one request, which can be too much for a very large network. Run `wp performant-headless cleanup --network` first: it does for each site what uninstall does (a site with "Keep data" keeps its tables), 100 sites at a time. Until you delete the plugin or activate it again, the plugin does nothing on the network and its screen shows one line saying the data was removed.
 
+= Which Next.js version do the example files use? =
+
+The example files for the App Router (the revalidate route and its signature check, in the plugin's source repository under `examples/next-app-router/`) are written for Next.js 16 (their `package.json` pins `^16.0.0`), which has the two-argument `revalidateTag()`.
+
 == Changelog ==
 
 = 0.1.0 =
@@ -66,3 +70,4 @@ Deleting the plugin from a network removes each site's data in one request, whic
 * Admins can add and delete redirects through `POST /performant-headless/v1/redirects` and `DELETE /performant-headless/v1/redirects/<id>`.
 * Previews: an editor who previews a post of a type shown in the REST API is sent to the frontend's preview route with a signed link that works for 15 minutes, for that post only. Nothing is stored.
 * WP-CLI: `wp performant-headless status`, `test`, `refresh [<path>…] [--tag=<tag>…] [--all]`, `list [--state=<state>] [--format=table|json|csv]`, `retry` and `redirects list|add|delete` and `redirects import <file> [--dry-run]` (a CSV with the header `source,destination,permanent`; rows that fail the redirect rules or repeat a source are skipped and listed with their line number; the list is rebuilt once). Exit 0 on success, 1 when a call failed, the site is not connected, refresh is off or a table is missing, 2 for a refused argument; nothing prints the secret.
+* Frontend example for Next.js (App Router): a revalidate route that checks the signature and the time (401), refuses a body that isn't a change (400), and refreshes the paths and tags sent, with a Node test on the same signature fixture as the plugin's.
