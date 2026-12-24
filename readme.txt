@@ -53,7 +53,7 @@ Deleting the plugin from a network removes each site's data in one request, whic
 * Readme: say that the preview link carries the editor's user id.
 * Two admin REST routes: a hand-made refresh of chosen paths and tags (or everything), sent at once, and Retry for failed changes.
 * Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
-* Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs.
+* Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs, and uninstall deletes the plugin's rows from Action Scheduler's tables.
 * A save never waits for the frontend: after the response has gone the changes are sent in that same request, and where the response cannot be ended early (or on a bulk import or a very large save) the background job sends them.
 * WP-CLI: `performant-headless cleanup --network` removes the plugin's data from every site of a network.
 * Tools → Headless Toolkit has an Activity tab: the changes newest first, 50 a page, filtered by state; it opens first once the site is connected. While refresh is on it has Refresh everything, Refresh a path and Retry buttons, and the status line for failed changes links to them with Retry all.
