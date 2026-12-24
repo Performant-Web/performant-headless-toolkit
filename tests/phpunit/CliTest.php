@@ -309,9 +309,12 @@ class CliTest extends LabTestCase {
 		$this->assertSame( 0, $r['code'] );
 		$this->assertStringContainsString( '"/old-page":{"destination":"/new-page/","permanent":false}', $this->redirect_map() );
 
-		$again = $this->cli()->run_redirects( array( 'add', '/old-page', '/new-page/' ), array() );
+		// The same source with its trailing slash is the same redirect: refused, and the first one is left as it was.
+		$again = $this->cli()->run_redirects( array( 'add', '/old-page/', '/other/' ), array() );
 		$this->assertSame( 2, $again['code'] );
 		$this->assertStringContainsString( 'A redirect from this address already exists', $again['lines'][0] );
+		$this->assertSame( 1, ( new Store() )->count() );
+		$this->assertStringContainsString( '"/old-page":{"destination":"/new-page/","permanent":false}', $this->redirect_map() );
 	}
 
 	public function test_redirects_add_refuses_bad_values_and_stores_nothing() {
@@ -329,6 +332,7 @@ class CliTest extends LabTestCase {
 		remove_filter( 'perfheadless_max_redirects', $cap );
 		$this->assertSame( 2, $r['code'] );
 		$this->assertStringContainsString( 'is the limit', $r['lines'][0] );
+		$this->assertSame( 3, ( new Store() )->count() );
 	}
 
 	public function test_redirects_list_csv_json_and_bad_format() {
@@ -355,11 +359,14 @@ class CliTest extends LabTestCase {
 
 	public function test_redirects_delete_by_source_with_or_without_slash() {
 		$this->cli()->run_redirects( array( 'add', '/old-page', '/new-page/' ), array() );
+		$this->cli()->run_redirects( array( 'add', '/keep', '/kept/' ), array() );
 		$r = $this->cli()->run_redirects( array( 'delete', '/old-page/' ), array() );
 		$this->assertSame( 0, $r['code'] );
-		$this->assertSame( 0, ( new Store() )->count() );
+		$this->assertSame( 1, ( new Store() )->count() );
 		$this->assertStringNotContainsString( '/old-page', $this->redirect_map() );
+		$this->assertStringContainsString( '"/keep":', $this->redirect_map() );
 		$this->assertSame( 2, $this->cli()->run_redirects( array( 'delete', '/nope' ), array() )['code'] );
+		$this->assertSame( 1, ( new Store() )->count() );
 	}
 
 	public function test_redirects_commands_exit_1_when_the_table_is_missing() {
