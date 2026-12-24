@@ -474,4 +474,104 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $this->our_cron_hooks() );
 		$this->assertSame( array(), $this->our_options() );
 	}
+
+	public function test_uninstall_deletes_our_action_scheduler_actions_logs_and_group_and_no_one_elses() {
+		global $wpdb;
+		$created = $this->action_scheduler_tables();
+		$ours    = $this->as_group( 'perfheadless' );
+		$theirs  = $this->as_group( 'someone_else' );
+		$this->as_action( 'perfheadless_job_cleanup', 'canceled', $ours );
+		$this->as_action( 'someone_else_hook', 'pending', $theirs );
+
+		Lifecycle::uninstall();
+
+		$groups = $wpdb->get_col( "SELECT slug FROM {$wpdb->prefix}actionscheduler_groups" );
+		$hooks  = $wpdb->get_col( "SELECT hook FROM {$wpdb->prefix}actionscheduler_actions" );
+		$logs   = $wpdb->get_col( "SELECT action_id FROM {$wpdb->prefix}actionscheduler_logs" );
+		$this->drop_action_scheduler_tables( $created );
+
+		$this->assertSame( array( 'someone_else' ), array_values( array_intersect( $groups, array( 'perfheadless', 'someone_else' ) ) ) );
+		$this->assertSame( array( 'someone_else_hook' ), $hooks );
+		$this->assertCount( 1, $logs );
+	}
+
+	public function test_uninstall_without_action_scheduler_tables_does_nothing_there() {
+		global $wpdb;
+		$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}actionscheduler_groups" );
+		Lifecycle::uninstall();
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'actionscheduler_groups' ) ) );
+	}
+
+	/**
+	 * Make the three Action Scheduler tables the cleanup touches, as far as it uses them, unless they exist.
+	 *
+	 * @return bool Whether this test made them.
+	 */
+	private function action_scheduler_tables(): bool {
+		global $wpdb;
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'actionscheduler_groups' ) ) ) {
+			return false;
+		}
+		$wpdb->query( "CREATE TABLE {$wpdb->prefix}actionscheduler_groups ( group_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, slug VARCHAR(255) NOT NULL )" );
+		$wpdb->query( "CREATE TABLE {$wpdb->prefix}actionscheduler_actions ( action_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, hook VARCHAR(191) NOT NULL, status VARCHAR(20) NOT NULL, group_id BIGINT UNSIGNED NOT NULL DEFAULT 0 )" );
+		$wpdb->query( "CREATE TABLE {$wpdb->prefix}actionscheduler_logs ( log_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, action_id BIGINT UNSIGNED NOT NULL, message TEXT NOT NULL )" );
+		return true;
+	}
+
+	/**
+	 * Drop the tables action_scheduler_tables() made; delete the rows of the real ones.
+	 *
+	 * @param bool $created Whether this test made them.
+	 */
+	private function drop_action_scheduler_tables( bool $created ): void {
+		global $wpdb;
+		foreach ( array( 'groups', 'actions', 'logs' ) as $name ) {
+			if ( $created ) {
+				$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}actionscheduler_{$name}" );
+			}
+		}
+		if ( ! $created ) {
+			$wpdb->query( "DELETE FROM {$wpdb->prefix}actionscheduler_groups WHERE slug = 'someone_else'" );
+			$wpdb->query( "DELETE FROM {$wpdb->prefix}actionscheduler_actions WHERE hook = 'someone_else_hook'" );
+		}
+	}
+
+	/**
+	 * Insert a group.
+	 *
+	 * @param string $slug Group slug.
+	 */
+	private function as_group( string $slug ): int {
+		global $wpdb;
+		$wpdb->insert( $wpdb->prefix . 'actionscheduler_groups', array( 'slug' => $slug ) );
+		return (int) $wpdb->insert_id;
+	}
+
+	/**
+	 * Insert an action and one log line for it.
+	 *
+	 * @param string $hook   Hook.
+	 * @param string $status Status.
+	 * @param int    $group  Group id.
+	 */
+	private function as_action( string $hook, string $status, int $group ): int {
+		global $wpdb;
+		$wpdb->insert(
+			$wpdb->prefix . 'actionscheduler_actions',
+			array(
+				'hook'     => $hook,
+				'status'   => $status,
+				'group_id' => $group,
+			)
+		);
+		$id = (int) $wpdb->insert_id;
+		$wpdb->insert(
+			$wpdb->prefix . 'actionscheduler_logs',
+			array(
+				'action_id' => $id,
+				'message'   => 'x',
+			)
+		);
+		return $id;
+	}
 }

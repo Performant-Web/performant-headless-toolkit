@@ -14,6 +14,9 @@ const REST: string[] = [
 	'/performant-headless/v1/connection',
 	'/performant-headless/v1/connection/test',
 	'/performant-headless/v1/status',
+	'/performant-headless/v1/preview',
+	'/performant-headless/v1/redirects',
+	'/performant-headless/v1/redirects/(?P<id>\\d+)',
 	'/performant-headless/v1/changes',
 	'/performant-headless/v1/changes/retry',
 ];
@@ -40,11 +43,16 @@ test.describe( 'Org pain suite: our entry points', () => {
 	} );
 
 	// The routes with a method each. Bodies are empty: a refused request must not get as far as reading one.
+	// Two are public on purpose and not here: GET /preview (the preview token is the permission, Must never 1)
+	// and GET /redirects (the list the frontend reads with no credentials, SPEC §9). preview.spec.ts and
+	// redirects.spec.ts check what they answer.
 	const CALLS: [ string, string ][] = [
 		[ 'POST', '/wp-json/performant-headless/v1/connection' ],
 		[ 'DELETE', '/wp-json/performant-headless/v1/connection' ],
 		[ 'POST', '/wp-json/performant-headless/v1/connection/test' ],
 		[ 'GET', '/wp-json/performant-headless/v1/status' ],
+		[ 'POST', '/wp-json/performant-headless/v1/redirects' ],
+		[ 'DELETE', '/wp-json/performant-headless/v1/redirects/1' ],
 		[ 'POST', '/wp-json/performant-headless/v1/changes' ],
 		[ 'POST', '/wp-json/performant-headless/v1/changes/retry' ],
 	];

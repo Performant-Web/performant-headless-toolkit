@@ -7,6 +7,7 @@
 
 namespace Performant\HeadlessToolkit;
 
+use Performant\HeadlessToolkit\Core\ActionSchedulerStore;
 use Performant\HeadlessToolkit\Core\Jobs;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Jobs\SendJob;
@@ -281,6 +282,7 @@ final class Lifecycle {
 	private static function clean_site( bool $keep_data ): void {
 		global $wpdb;
 		self::unschedule_all();
+		ActionSchedulerStore::purge();
 		Jobs::clear_locks();
 		foreach ( self::OPTIONS as $option ) {
 			delete_option( $option );
