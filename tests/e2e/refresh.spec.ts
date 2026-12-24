@@ -82,7 +82,11 @@ test.describe( 'Refresh on publish (F3)', () => {
 		const title = `Lab post 1 ${ Date.now() }`;
 
 		await editTitle( page, admin, editor, id, title );
-		await expect.poll( () => stateAfterDueJobs() && revalidateCalls().length, { timeout: 30_000 } ).toBe( 1 );
+		const callsAfterDueJobs = () => {
+			stateAfterDueJobs();
+			return revalidateCalls().length;
+		};
+		await expect.poll( callsAfterDueJobs, { timeout: 30_000 } ).toBe( 1 );
 		expect( newestRow()?.state ).toBe( 'sent' );
 
 		const calls = revalidateCalls();
