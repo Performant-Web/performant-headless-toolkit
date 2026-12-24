@@ -208,6 +208,8 @@ class Lab {
 				return self::reply( 307, array( 'location' => 'https://10.0.0.1/' ) );
 			case '600kb':
 				return self::reply( 200, array(), str_repeat( 'x', 600 * 1024 ) );
+			case '400-long':
+				return self::reply( 400, array(), str_repeat( 'a', 300 ) );
 			default:
 				return self::reply( (int) $name );
 		}
