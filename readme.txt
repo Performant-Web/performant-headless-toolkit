@@ -29,7 +29,7 @@ Visitors: while "Send visitors to the frontend" is on, a visitor of the WordPres
 
 The redirect list: while "Publish the list of old and new addresses" is on, `GET /wp-json/performant-headless/v1/redirects` gives anyone the old and new addresses of public pages and the redirects you added.
 
-No personal data is sent. Nothing is sent to us or to anyone else, and there is no account with us.
+The preview link carries the editor's WordPress user id inside a signed token that expires after 15 minutes; it goes to the frontend through the editor's own browser. No other personal data is sent. Nothing is sent to us or to anyone else, and there is no account with us.
 
 == Frequently Asked Questions ==
 
@@ -50,6 +50,7 @@ Deleting the plugin from a network removes each site's data in one request, whic
 = 0.1.0 =
 * In development.
 * readme: External services lists every call and route.
+* Readme: say that the preview link carries the editor's user id.
 * Two admin REST routes: a hand-made refresh of chosen paths and tags (or everything), sent at once, and Retry for failed changes.
 * Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
 * Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs.
