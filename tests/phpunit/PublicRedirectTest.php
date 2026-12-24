@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit\Tests;
 
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Core\Settings;
+use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\PublicRedirect;
 use Performant\HeadlessToolkit\Secret;
 
@@ -33,6 +34,7 @@ class PublicRedirectTest extends LabTestCase {
 		remove_all_filters( 'perfheadless_public_redirect' );
 		remove_all_filters( 'perfheadless_public_redirect_status' );
 		remove_all_filters( 'home_url' );
+		delete_site_option( Lifecycle::CLEANED_OPTION );
 		parent::tear_down();
 	}
 
@@ -139,6 +141,61 @@ class PublicRedirectTest extends LabTestCase {
 		remove_all_filters( 'perfheadless_public_redirect_status' );
 		add_filter( 'perfheadless_public_redirect_status', fn() => 404 );
 		$this->assertSame( 302, ( new PublicRedirect() )->status() );
+	}
+
+	/**
+	 * A cleaned network sends no redirect and makes no query on our tables (SPEC §14). The control assertions show
+	 * that the same request is redirected before cleanup and that the query collector sees our table.
+	 *
+	 * @group multisite
+	 */
+	public function test_a_cleaned_network_sends_no_redirect_and_makes_no_query_of_ours(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Runs in the multisite suite.' );
+		}
+		global $wpdb;
+		$this->assertSame(
+			1,
+			$this->our_table_queries(
+				static function () use ( $wpdb ) {
+					$wpdb->get_var( "SELECT 1 FROM {$wpdb->prefix}perfheadless_changes LIMIT 1" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- a read-only control query.
+				}
+			),
+			'control: the collector sees our table'
+		);
+		$this->assertNotNull( $this->target( '/hello/' ), 'control: before cleanup the visitor is sent' );
+
+		Lifecycle::cleanup_network();
+		$this->assertTrue( Lifecycle::is_cleaned() );
+		$redirect = 'not run';
+		$queries  = $this->our_table_queries(
+			function () use ( &$redirect ) {
+				$redirect = $this->target( '/hello/' );
+			}
+		);
+		$this->assertNull( $redirect );
+		$this->assertSame( 0, $queries );
+	}
+
+	/**
+	 * Counts the queries that name one of our tables while the work runs.
+	 *
+	 * @param callable $work The work to run while counting.
+	 */
+	private function our_table_queries( callable $work ): int {
+		global $wpdb;
+		$seen  = 0;
+		$count = static function ( $query ) use ( &$seen, $wpdb ) {
+			if ( str_contains( $query, $wpdb->prefix . 'perfheadless_' ) ) {
+				++$seen;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count );
+		$work();
+		remove_filter( 'query', $count );
+
+		return $seen;
 	}
 
 	public function test_plain_permalinks_or_disconnected_do_nothing(): void {
