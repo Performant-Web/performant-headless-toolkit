@@ -66,6 +66,8 @@ test.describe( 'Refresh on publish (F3)', () => {
 
 	test.beforeEach( () => {
 		testsCli( 'wp eval "Performant\\HeadlessToolkit\\Lifecycle::ensure(); global \\$wpdb; \\$wpdb->query( \'TRUNCATE TABLE \' . \\$wpdb->prefix . \'perfheadless_changes\' );"' );
+		// A retry an earlier run scheduled for later would hold back this test's send until then.
+		testsCli( `wp eval 'Performant\\HeadlessToolkit\\Core\\Jobs::cancel( "send" );'` );
 		testsCli( 'rm -f wp-content/perfheadless-lab.jsonl' );
 	} );
 
