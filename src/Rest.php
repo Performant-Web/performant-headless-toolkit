@@ -60,6 +60,17 @@ final class Rest extends RestBase {
 		$this->admin_route( '/connection', 'DELETE', array( $this, 'disconnect' ) );
 		$this->admin_route( '/connection/test', 'POST', array( $this, 'test' ) );
 		$this->admin_route( '/status', 'GET', array( $this, 'status' ) );
+		$this->admin_route(
+			'/settings',
+			'POST',
+			array( $this, 'settings' ),
+			array(
+				'keep_data' => array(
+					'type'     => 'boolean',
+					'required' => true,
+				),
+			)
+		);
 
 		// The token is the permission (Must never 1): anyone holding a valid one may read what it names.
 		register_rest_route(
@@ -192,6 +203,18 @@ final class Rest extends RestBase {
 		$saved = $this->connection->save( $input );
 
 		return is_wp_error( $saved ) ? $saved : $this->settings_response();
+	}
+
+	/**
+	 * POST /settings: Keep data.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 */
+	public function settings( WP_REST_Request $request ): WP_REST_Response {
+		$keep = (bool) $request['keep_data'];
+		Lifecycle::set_keep_data( $keep );
+
+		return new WP_REST_Response( array( 'keep_data' => $keep ) );
 	}
 
 	/**

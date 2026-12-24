@@ -60,6 +60,7 @@ The example files for the App Router (the revalidate route and its signature che
 == Changelog ==
 
 = 0.1.0 =
+* The foot of the screen on every tab: "Keep data when the plugin is deleted" and a Copy diagnostics block to paste when you ask for help (no frontend address, no secret, no paths or tokens), also in Site Health → Info. `POST /settings` sets Keep data.
 * In development.
 * readme: External services lists every call and route.
 * Examples: `proxy.ts` sends old addresses to their new ones from the published redirect list (307 or 308), with a Node test of the redirect reader.

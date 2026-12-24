@@ -27,6 +27,7 @@ class RestTest extends LabTestCase {
 		array( 'DELETE', '/performant-headless/v1/connection' ),
 		array( 'POST', '/performant-headless/v1/connection/test' ),
 		array( 'GET', '/performant-headless/v1/status' ),
+		array( 'POST', '/performant-headless/v1/settings' ),
 		array( 'POST', '/performant-headless/v1/changes' ),
 		array( 'POST', '/performant-headless/v1/changes/retry' ),
 		array( 'POST', '/performant-headless/v1/redirects' ),
@@ -148,14 +149,27 @@ class RestTest extends LabTestCase {
 		$this->assertSame( 0, $counts['failed'] );
 	}
 
+	public function test_settings_sets_keep_data_and_needs_the_value() {
+		$r = $this->call( 'POST', '/performant-headless/v1/settings', array( 'keep_data' => true ) );
+		$this->assertSame( 200, $r->get_status() );
+		$this->assertSame( array( 'keep_data' => true ), $r->get_data() );
+		$this->assertTrue( (bool) get_option( Lifecycle::KEEP_DATA_OPTION ) );
+
+		$this->assertSame( 400, $this->call( 'POST', '/performant-headless/v1/settings' )->get_status() );
+		$this->assertSame( 400, $this->call( 'POST', '/performant-headless/v1/settings', array( 'keep_data' => 'maybe' ) )->get_status() );
+		$off = $this->call( 'POST', '/performant-headless/v1/settings', array( 'keep_data' => false ) );
+		$this->assertSame( array( 'keep_data' => false ), $off->get_data() );
+		$this->assertFalse( (bool) get_option( Lifecycle::KEEP_DATA_OPTION ) );
+	}
+
 	public function test_subscriber_gets_403_and_logged_out_401() {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
 		foreach ( self::ROUTES as list( $method, $route ) ) {
-			$this->assertSame( 403, $this->call( $method, $route )->get_status(), "$method $route" );
+			$this->assertSame( 403, $this->call( $method, $route, array( 'keep_data' => true ) )->get_status(), "$method $route" );
 		}
 		wp_set_current_user( 0 );
 		foreach ( self::ROUTES as list( $method, $route ) ) {
-			$this->assertSame( 401, $this->call( $method, $route )->get_status(), "$method $route" );
+			$this->assertSame( 401, $this->call( $method, $route, array( 'keep_data' => true ) )->get_status(), "$method $route" );
 		}
 	}
 

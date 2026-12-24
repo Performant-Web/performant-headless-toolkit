@@ -49,6 +49,13 @@ final class Status {
 	private Outbox $outbox;
 
 	/**
+	 * The counts, once read.
+	 *
+	 * @var array<string, int>|null
+	 */
+	private ?array $counts = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param Connection  $connection The connection.
@@ -57,6 +64,58 @@ final class Status {
 	public function __construct( Connection $connection, ?Outbox $outbox = null ) {
 		$this->connection = $connection;
 		$this->outbox     = $outbox ?? new Outbox();
+	}
+
+	/**
+	 * The shared facts of the diagnostics block and Site Health (SPEC F6, CORE C8).
+	 *
+	 * @param bool $full False for Site Health's shorter list.
+	 * @return array<string, string>
+	 */
+	public function facts( bool $full = true ): array {
+		return ( new Diagnostics( $this->connection, $this->header(), $this->counts ) )->facts( $full );
+	}
+
+	/**
+	 * The plain-text diagnostics block. Built only when asked for.
+	 */
+	public function diagnostics(): string {
+		return ( new Diagnostics( $this->connection, $this->header(), $this->counts ) )->text();
+	}
+
+	/**
+	 * Our section of Site Health → Info (the debug_information filter).
+	 *
+	 * @param array<string, mixed> $info WordPress's sections.
+	 * @return array<string, mixed>
+	 */
+	public function site_health( array $info ): array {
+		$info['performant-headless-toolkit'] = array(
+			'label'  => __( 'Performant Headless Toolkit', 'performant-headless-toolkit' ),
+			'fields' => ( new Diagnostics( $this->connection, $this->header(), $this->counts ) )->fields(),
+		);
+
+		return $info;
+	}
+
+	/**
+	 * Changes per state, read once per instance (the screen asks twice: the header and the foot).
+	 *
+	 * @return array<string, int>
+	 */
+	public function counts(): array {
+		$this->counts ??= $this->outbox->counts();
+
+		return $this->counts;
+	}
+
+	/**
+	 * The counts if the header has read them, else null (no query).
+	 *
+	 * @return array<string, int>|null
+	 */
+	public function known_counts(): ?array {
+		return $this->counts;
 	}
 
 	/**
@@ -119,7 +178,7 @@ final class Status {
 	 * @return array{colour: string, text: string, fix: string, guide: string, link: string, retry_all: bool}|null
 	 */
 	private function pending_line(): ?array {
-		$counts = $this->outbox->counts();
+		$counts = $this->counts();
 
 		if ( $counts['failed'] > 0 ) {
 			$line = $this->line(

@@ -20,7 +20,7 @@ test.describe( 'Activity tab', () => {
 		await page.getByLabel( 'Frontend address' ).fill( `${ baseURL }/lab-frontend` );
 		await page.getByLabel( 'Secret' ).fill( SECRET );
 		await page.locator( 'input[name="refresh_on"]' ).check();
-		await page.getByRole( 'button', { name: 'Save', exact: true } ).click();
+		await page.locator( '#submit.button-primary' ).click();
 		await expect( page.getByText( 'A secret is saved' ) ).toBeVisible();
 
 		testsCli(
@@ -46,7 +46,7 @@ test.describe( 'Activity tab', () => {
 		await page.getByLabel( 'Frontend address' ).fill( `${ baseURL }/lab-frontend` );
 		await page.getByLabel( 'Secret' ).fill( SECRET );
 		await page.locator( 'input[name="refresh_on"]' ).check();
-		await page.getByRole( 'button', { name: 'Save', exact: true } ).click();
+		await page.locator( '#submit.button-primary' ).click();
 		await expect( page.getByText( 'A secret is saved' ) ).toBeVisible();
 
 		await admin.visitAdminPage( `${ SCREEN }&tab=activity` );

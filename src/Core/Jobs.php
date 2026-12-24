@@ -158,14 +158,26 @@ final class Jobs {
 	/**
 	 * Whether the job is running, and when its next run is due.
 	 *
-	 * @param string $name Job name.
+	 * @param string $name  Job name.
+	 * @param bool   $fresh False to accept a cached lock (a screen that has primed it), true to read the database.
 	 * @return array{running: bool, next: ?int}
 	 */
-	public static function status( string $name ): array {
+	public static function status( string $name, bool $fresh = true ): array {
+		$held = self::lock_time( $name, $fresh );
+
 		return array(
-			'running' => null !== self::lock_time( $name ) && ! self::is_stale( $name, (int) self::lock_time( $name ) ),
+			'running' => null !== $held && ! self::is_stale( $name, $held ),
 			'next'    => self::next( $name ),
 		);
+	}
+
+	/**
+	 * When the job's next run is due, null when none is scheduled. No lock read.
+	 *
+	 * @param string $name Job name.
+	 */
+	public static function next_run( string $name ): ?int {
+		return self::next( $name, false );
 	}
 
 	/**
@@ -221,14 +233,17 @@ final class Jobs {
 	}
 
 	/**
-	 * When the lock was taken, null when it is free. Read from the database, not a cache.
+	 * When the lock was taken, null when it is free. Read from the database unless told a cached value will do.
 	 *
-	 * @param string $name Job name.
+	 * @param string $name  Job name.
+	 * @param bool   $fresh Whether to bypass the cache.
 	 */
-	private static function lock_time( string $name ): ?int {
+	private static function lock_time( string $name, bool $fresh = true ): ?int {
 		$key = self::LOCK_PREFIX . $name;
-		wp_cache_delete( $key, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+		if ( $fresh ) {
+			wp_cache_delete( $key, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
 		$value = get_option( $key, null );
 
 		return null === $value ? null : (int) $value;

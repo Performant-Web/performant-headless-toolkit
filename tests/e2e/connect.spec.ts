@@ -25,7 +25,7 @@ test.describe( 'Connection tab', () => {
 
 		await page.getByLabel( 'Frontend address' ).fill( `${ baseURL }/lab-frontend` );
 		await page.getByLabel( 'Secret' ).fill( SECRET );
-		await page.getByRole( 'button', { name: 'Save', exact: true } ).click();
+		await page.locator( '#submit.button-primary' ).click();
 
 		await expect( page.getByText( 'A secret is saved' ) ).toBeVisible();
 		await expect( page.locator( '[data-perfheadless-notice]' ) ).toContainText( 'Nothing is switched on yet' );
