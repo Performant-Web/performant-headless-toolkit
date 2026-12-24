@@ -330,6 +330,52 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertSame( array( array( 1, $total ) ), $pages );
 	}
 
+	/**
+	 * A network one site longer than a page: the walk takes two pages, reports both and cleans every site.
+	 *
+	 * @group multisite
+	 */
+	public function test_cleanup_network_walks_a_second_page_and_cleans_every_site() {
+		$this->skip_without_multisite();
+		$page  = ( new \ReflectionClassConstant( Lifecycle::class, 'SITES_PER_PAGE' ) )->getValue();
+		$total = $page + 1;
+		$ids   = $this->all_site_ids();
+		$count = count( $ids );
+		while ( $count < $total ) {
+			$this->new_site();
+			$ids   = $this->all_site_ids();
+			$count = count( $ids );
+		}
+		foreach ( $ids as $id ) {
+			switch_to_blog( (int) $id );
+			foreach ( Lifecycle::OPTIONS as $option ) {
+				update_option( $option, Lifecycle::KEEP_DATA_OPTION === $option ? '0' : 'x', false );
+			}
+			restore_current_blog();
+		}
+
+		$pages  = array();
+		$record = static function ( int $first, int $last ) use ( &$pages ) {
+			$pages[] = array( $first, $last );
+		};
+		$this->assertSame( $total, Lifecycle::cleanup_network( $record ) );
+		$this->assertSame( array( array( 1, $page ), array( $page + 1, $total ) ), $pages );
+		foreach ( $ids as $id ) {
+			switch_to_blog( (int) $id );
+			$this->assertSame( array(), $this->our_options(), "site $id" );
+			restore_current_blog();
+		}
+	}
+
+	private function all_site_ids(): array {
+		return get_sites(
+			array(
+				'fields' => 'ids',
+				'number' => 0,
+			)
+		);
+	}
+
 	private function skip_without_multisite(): void {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'Runs in the multisite suite.' );

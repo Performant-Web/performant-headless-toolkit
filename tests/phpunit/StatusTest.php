@@ -170,6 +170,37 @@ class StatusTest extends WP_UnitTestCase {
 		$this->assertSame( "The plugin's tables could not be created: Disk full", $h['text'] );
 	}
 
+	/**
+	 * A cleaned network hides the tables line even when the table error is still stored (SPEC §14).
+	 *
+	 * @group multisite
+	 */
+	public function test_a_cleaned_network_does_not_show_the_tables_red_line() {
+		$this->skip_without_multisite();
+		Settings::update_state( array( 'table_error' => 'Disk full' ) );
+		update_site_option( Lifecycle::CLEANED_OPTION, 1 );
+		$this->assertStringNotContainsString( 'could not be created', $this->status()['text'] );
+	}
+
+	/**
+	 * The positive control for the test above: the same stored error on a network that is not cleaned is red.
+	 *
+	 * @group multisite
+	 */
+	public function test_the_tables_red_line_shows_on_a_network_that_is_not_cleaned() {
+		$this->skip_without_multisite();
+		Settings::update_state( array( 'table_error' => 'Disk full' ) );
+		$h = $this->status();
+		$this->assertSame( 'red', $h['colour'] );
+		$this->assertSame( "The plugin's tables could not be created: Disk full", $h['text'] );
+	}
+
+	private function skip_without_multisite(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Runs in the multisite suite.' );
+		}
+	}
+
 	public function test_disconnect_returns_to_line_7() {
 		global $wpdb;
 		$table = $wpdb->prefix . 'perfheadless_changes';
@@ -236,6 +267,7 @@ class StatusTest extends WP_UnitTestCase {
 
 	public function tear_down() {
 		remove_all_filters( 'perfheadless_max_redirects' );
+		delete_site_option( Lifecycle::CLEANED_OPTION );
 		parent::tear_down();
 	}
 
