@@ -14,6 +14,7 @@ const REST: string[] = [
 	'/performant-headless/v1/connection',
 	'/performant-headless/v1/connection/test',
 	'/performant-headless/v1/status',
+	'/performant-headless/v1/settings',
 	'/performant-headless/v1/preview',
 	'/performant-headless/v1/redirects',
 	'/performant-headless/v1/redirects/(?P<id>\\d+)',
@@ -51,6 +52,8 @@ test.describe( 'Org pain suite: our entry points', () => {
 		[ 'DELETE', '/wp-json/performant-headless/v1/connection' ],
 		[ 'POST', '/wp-json/performant-headless/v1/connection/test' ],
 		[ 'GET', '/wp-json/performant-headless/v1/status' ],
+		// Settings needs keep_data; WordPress checks a required argument before the permission, so a bodyless call answers 400. The query string makes the request valid and leaves the refusal to be tested.
+		[ 'POST', '/wp-json/performant-headless/v1/settings?keep_data=true' ],
 		[ 'POST', '/wp-json/performant-headless/v1/redirects' ],
 		[ 'DELETE', '/wp-json/performant-headless/v1/redirects/1' ],
 		[ 'POST', '/wp-json/performant-headless/v1/changes' ],
