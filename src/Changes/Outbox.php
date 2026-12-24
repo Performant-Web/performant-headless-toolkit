@@ -22,6 +22,7 @@ class Outbox {
 	private const MAX_LIST     = 25;
 	private const MAX_UNSENT   = 500;
 	private const DEFAULT_ROWS = 5000;
+	public const PAGE_SIZE     = 50;
 	private const STALE_SECS   = 120;
 	private const UNSENT       = "'queued','sending','waiting'";
 	private const DONE         = "'sent','cancelled','failed'";
@@ -245,7 +246,7 @@ class Outbox {
 	 * @param int         $per_page Rows a page.
 	 * @return array{rows: array<int, array<string, mixed>>, total: int, page: int}
 	 */
-	public function page( ?string $state, int $page, int $per_page = 50 ): array {
+	public function page( ?string $state, int $page, int $per_page = self::PAGE_SIZE ): array {
 		global $wpdb;
 		if ( ! Lifecycle::ensure() ) {
 			return array(
