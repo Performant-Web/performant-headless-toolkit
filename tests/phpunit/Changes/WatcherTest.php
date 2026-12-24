@@ -174,8 +174,8 @@ class WatcherTest extends WP_UnitTestCase {
 	}
 
 	public function test_nothing_public_writes_nothing() {
-		self::factory()->post->create( array( 'post_status' => 'draft' ) );
-		self::factory()->post->create( array( 'post_status' => 'private' ) );
+		$draft   = self::factory()->post->create( array( 'post_status' => 'draft' ) );
+		$private = self::factory()->post->create( array( 'post_status' => 'private' ) );
 		register_post_type(
 			'secret',
 			array(
@@ -184,7 +184,19 @@ class WatcherTest extends WP_UnitTestCase {
 			)
 		);
 		Resolver::flush();
-		self::factory()->post->create( array( 'post_type' => 'secret' ) );
+		$secret = self::factory()->post->create( array( 'post_type' => 'secret' ) );
+		// Asserted before published() flushes and clears the table, so a row these saves wrote would show here.
+		$this->assertSame( array(), $this->flush() );
+		// Saves after creation too: an update of a non-public post must not write either.
+		foreach ( array( $draft, $private, $secret ) as $id ) {
+			wp_update_post(
+				array(
+					'ID'         => $id,
+					'post_title' => 'Changed',
+				)
+			);
+		}
+		$this->assertSame( array(), $this->flush() );
 		$id = $this->published();
 		wp_save_post_revision( $id );
 		wp_create_post_autosave(
@@ -226,6 +238,16 @@ class WatcherTest extends WP_UnitTestCase {
 		$this->assertSame( '/two/', $this->paths( $rows[0] )[0] );
 		$this->assertContains( '/category/news/', $this->paths( $rows[0] ) );
 		$this->assertContains( 'term-' . $cat, json_decode( $rows[0]['tags'], true ) );
+	}
+
+	public function test_unpublish_without_a_pre_update_hook_uses_the_published_path() {
+		$post = get_post( $this->published( 'hello' ) );
+		// Only the status transition, as a plugin or a direct call would fire it: no pre_post_update, no trash.
+		wp_transition_post_status( 'draft', 'publish', $post );
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( 'unpublish', $rows[0]['reason'] );
+		$this->assertSame( '/hello/', $this->paths( $rows[0] )[0] );
 	}
 
 	public function test_term_rename_and_delete() {
