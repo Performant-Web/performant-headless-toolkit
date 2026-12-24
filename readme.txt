@@ -45,6 +45,10 @@ A security plugin, or any plugin that closes the REST API to logged-out requests
 
 Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and copy `app/api/draft/route.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository. The route reads the draft with the preview link's token, keeps the token in an HTTP-only cookie until the link expires, switches Draft Mode on, and sends the editor to the page's path.
 
+= How do I send old addresses to the new ones on my frontend? =
+
+Set `WORDPRESS_URL` in the frontend's environment, switch on "Publish the list of old and new addresses" in the plugin's settings, and copy `proxy.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository to your app's root and `lib/`. The frontend fetches the list with the tag `redirects`, so a change in WordPress reaches it at once. A page is served as usual when WordPress is down or the list is off.
+
 = Uninstalling on a large network =
 
 Deleting the plugin from a network removes each site's data in one request, which can be too much for a very large network. Run `wp performant-headless cleanup --network` first: it does for each site what uninstall does (a site with "Keep data" keeps its tables), 100 sites at a time. Until you delete the plugin or activate it again, the plugin does nothing on the network and its screen shows one line saying the data was removed.
@@ -58,6 +62,7 @@ The example files for the App Router (the revalidate route and its signature che
 = 0.1.0 =
 * In development.
 * readme: External services lists every call and route.
+* Examples: `proxy.ts` sends old addresses to their new ones from the published redirect list (307 or 308), with a Node test of the redirect reader.
 * Readme: say that the preview link carries the editor's user id.
 * Two admin REST routes: a hand-made refresh of chosen paths and tags (or everything), sent at once, and Retry for failed changes.
 * Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
