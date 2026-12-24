@@ -20,14 +20,13 @@ function newestRow(): Row | null {
 }
 
 /**
- * The newest row's state once nothing is left to send now. Each look first runs what is due, as WP-Cron
+ * The newest row's state (or "no row"). Each look first runs what is due, as WP-Cron
  * would, and our group's due actions when Action Scheduler is the runner (Core\Jobs picks it when present).
  */
-function settledState(): string | undefined {
+function stateAfterDueJobs(): string {
 	runDueCron();
 	testsCli( 'wp action-scheduler run --group=perfheadless --force 2>/dev/null || true' );
-	const state = newestRow()?.state;
-	return state === 'queued' || state === 'sending' ? undefined : state;
+	return newestRow()?.state ?? 'no row';
 }
 
 /** The revalidate calls the lab logged. */
@@ -83,7 +82,7 @@ test.describe( 'Refresh on publish (F3)', () => {
 		const title = `Lab post 1 ${ Date.now() }`;
 
 		await editTitle( page, admin, editor, id, title );
-		await expect.poll( settledState, { timeout: 30_000 } ).toBe( 'sent' );
+		await expect.poll( stateAfterDueJobs, { timeout: 30_000 } ).toBe( 'sent' );
 
 		const calls = revalidateCalls();
 		expect( calls ).toHaveLength( 1 );
@@ -111,7 +110,7 @@ test.describe( 'Refresh on publish (F3)', () => {
 		const status = await editTitle( page, admin, editor, id, title );
 		expect( status ).toBe( baseline );
 
-		await expect.poll( settledState, { timeout: 30_000 } ).toBe( 'waiting' );
+		await expect.poll( stateAfterDueJobs, { timeout: 30_000 } ).toBe( 'waiting' );
 		expect( newestRow()?.object_id ).toBe( String( id ) );
 
 		await admin.visitAdminPage( ACTIVITY );
