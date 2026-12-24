@@ -188,6 +188,32 @@ class RouteTest extends LabTestCase {
 		$this->assertSame( 1, $this->get( $tok )->get_data()['x'] );
 	}
 
+	/**
+	 * SPEC F2: a token from site A sent to site B's route is 401 perfheadless_token_invalid.
+	 *
+	 * Site B has previews on, so the answer comes from the token check and not from preview_off.
+	 *
+	 * @group multisite
+	 */
+	public function test_token_from_another_site_is_401_on_this_site(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		$user  = $this->editor();
+		$token = ( new Token() )->make( $this->post(), $user );
+		$other = (int) self::factory()->blog->create();
+		try {
+			switch_to_blog( $other );
+			$this->connect( true );
+			$res = $this->get( $token );
+		} finally {
+			restore_current_blog();
+			wp_delete_site( $other );
+		}
+		$this->assertSame( 401, $res->get_status() );
+		$this->assertSame( 'perfheadless_token_invalid', $res->get_data()['code'] );
+	}
+
 	public function test_reads_none_of_our_tables(): void {
 		$user = $this->editor();
 		$tok  = ( new Token() )->make( $this->post(), $user );
