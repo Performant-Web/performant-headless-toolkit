@@ -152,6 +152,7 @@ class Lab {
 			'url'       => (string) $url,
 			'headers'   => (array) ( $args['headers'] ?? array() ),
 			'body'      => $args['body'] ?? '',
+			'timeout'   => $args['timeout'] ?? null,
 			'lab_route' => self::route_of( (string) $url ),
 		);
 		if ( '' === self::$log_file ) {
