@@ -317,6 +317,21 @@ class Outbox {
 	}
 
 	/**
+	 * The newest waiting change's stored answer (the code or the error), for the status header.
+	 *
+	 * @return string|null Null when none waits or it has no detail.
+	 */
+	public function latest_waiting_detail(): ?string {
+		global $wpdb;
+		if ( ! Lifecycle::ensure() ) {
+			return null;
+		}
+		$detail = $wpdb->get_var( "SELECT detail FROM {$this->table()} WHERE state = 'waiting' ORDER BY id DESC LIMIT 1" );
+
+		return null === $detail || '' === $detail ? null : (string) $detail;
+	}
+
+	/**
 	 * Write one change by the first matching rule. Rule 1 and 2 share one lookup.
 	 *
 	 * @param array<string, mixed> $change The change.

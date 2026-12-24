@@ -192,7 +192,7 @@ class StatusTest extends WP_UnitTestCase {
 		foreach ( Status::GUIDES as $key => $guide ) {
 			$this->assertSame( '', $guide, $key );
 		}
-		$this->assertSame( array( 'tables', 'permalinks', 'signature', 'route', 'redirect', 'address', 'redirect_cap' ), array_keys( Status::GUIDES ) );
+		$this->assertSame( array( 'tables', 'permalinks', 'signature', 'route', 'redirect', 'address', 'redirect_cap', 'failed', 'waiting' ), array_keys( Status::GUIDES ) );
 
 		$this->connect( array( 'refresh_on' => true ) );
 		foreach ( array( 'refused', 'no_route', 'redirected', 'unsafe' ) as $kind ) {
@@ -249,5 +249,104 @@ class StatusTest extends WP_UnitTestCase {
 		$this->status();
 		$joined = implode( "\n", array_map( 'strval', array_column( array_slice( (array) $wpdb->queries, $before ), 0 ) ) );
 		$this->assertStringNotContainsString( 'perfheadless_redirects', $joined );
+	}
+
+	private function seed( string $state, int $n = 1, array $extra = array() ): void {
+		global $wpdb;
+		Lifecycle::ensure();
+		for ( $i = 0; $i < $n; $i++ ) {
+			$wpdb->insert(
+				Lifecycle::table( 'perfheadless_changes' ),
+				array_merge(
+					array(
+						'created'     => gmdate( 'Y-m-d H:i:s' ),
+						'reason'      => 'save',
+						'object_type' => 'post',
+						'object_id'   => 2000 + $i,
+						'paths'       => '[]',
+						'tags'        => '[]',
+						'state'       => $state,
+					),
+					$extra
+				)
+			);
+		}
+	}
+
+	public function test_amber_failed_line_with_link_and_retry_all() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$this->seed( 'failed', 3 );
+		$h = $this->status();
+		$this->assertSame( 'amber', $h['colour'] );
+		$this->assertSame( '3 changes could not be sent to the frontend.', $h['text'] );
+		$this->assertSame( \Performant\HeadlessToolkit\Admin\Screen::activity_url( 'failed' ), $h['link'] );
+		$this->assertTrue( $h['retry_all'] );
+
+		$off = array(
+			'refresh_on' => false,
+			'preview_on' => true,
+		);
+		$this->connection()->save( $this->form( $off ) );
+		$this->assertFalse( $this->status()['retry_all'] );
+	}
+
+	public function test_amber_failed_line_singular() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$this->seed( 'failed' );
+		$this->assertSame( '1 change could not be sent to the frontend.', $this->status()['text'] );
+	}
+
+	public function test_amber_waiting_line_and_failed_wins() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$next  = time() + 3600 * 30;
+		$older = array(
+			'detail'   => 'HTTP 502',
+			'next_try' => gmdate( 'Y-m-d H:i:s', $next + 60 ),
+		);
+		$newer = array(
+			'detail'   => 'HTTP 503',
+			'next_try' => gmdate( 'Y-m-d H:i:s', $next ),
+		);
+		$this->seed( 'waiting', 1, $older );
+		$this->seed( 'waiting', 1, $newer );
+		$h    = $this->status();
+		$when = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $next );
+		$this->assertSame( 'amber', $h['colour'] );
+		$this->assertSame( "The frontend isn't answering (HTTP 503). 2 changes are waiting; next try at {$when}.", $h['text'] );
+		$this->assertSame( '', $h['link'] );
+		$this->assertFalse( $h['retry_all'] );
+
+		$this->seed( 'failed' );
+		$this->assertStringContainsString( 'could not be sent', $this->status()['text'] );
+	}
+
+	public function test_red_line_beats_failed_and_green_is_unchanged_without_rows() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$this->assertSame( 'green', $this->status()['colour'] );
+		$this->seed( 'failed' );
+		Settings::update_state( $this->call( 'refused' ) );
+		$this->assertSame( 'red', $this->status()['colour'] );
+	}
+
+	public function test_disconnect_with_a_failed_row_shows_grey() {
+		$this->connect( array( 'refresh_on' => true ) );
+		$this->seed( 'failed' );
+		$this->connection()->disconnect();
+		$this->assertSame( 'grey', $this->status()['colour'] );
+	}
+
+	public function test_not_connected_or_red_makes_no_query_on_the_changes_table() {
+		global $wpdb;
+		$wpdb->queries = array();
+		$before        = $wpdb->num_queries;
+		$this->status();
+		$this->assertStringNotContainsString( 'perfheadless_changes', implode( ' ', array_column( (array) $wpdb->queries, 0 ) ) );
+
+		$this->connect( array( 'refresh_on' => true ) );
+		Settings::update_state( $this->call( 'refused' ) );
+		$wpdb->queries = array();
+		$this->status();
+		$this->assertStringNotContainsString( 'perfheadless_changes', implode( ' ', array_column( (array) $wpdb->queries, 0 ) ) );
+		$this->assertGreaterThanOrEqual( $before, $wpdb->num_queries );
 	}
 }
