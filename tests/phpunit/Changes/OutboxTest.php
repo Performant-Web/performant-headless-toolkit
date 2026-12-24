@@ -312,4 +312,30 @@ class OutboxTest extends WP_UnitTestCase {
 		$this->seed( 'failed', 1, array( 'detail' => 'HTTP 401' ) );
 		$this->assertSame( 'HTTP 503', $o->latest_waiting_detail() );
 	}
+
+	public function test_claim_with_only_id_takes_just_that_change() {
+		$ids   = array_merge( $this->seed( 'queued' ), $this->seed( 'queued' ) );
+		$taken = $this->outbox()->claim( 100, 100, $ids[1] );
+		$this->assertSame( array( $ids[1] ), array_map( 'intval', array_column( $taken, 'id' ) ) );
+		$this->assertSame( array( 'queued', 'sending' ), array_column( $this->rows(), 'state' ) );
+	}
+
+	public function test_waiting_now_makes_every_waiting_row_due_and_leaves_other_states_alone() {
+		$due    = $this->seed( 'waiting', 1, array( 'next_try' => $this->ts( -10 ) ) )[0];
+		$future = $this->seed(
+			'waiting',
+			1,
+			array(
+				'next_try'  => $this->ts( 600 ),
+				'object_id' => 2,
+			)
+		)[0];
+		$queued = $this->seed( 'queued' )[0];
+		$this->assertSame( 2, $this->outbox()->waiting_now() );
+		$next = array_column( $this->rows(), 'next_try', 'id' );
+		$this->assertSame( $this->ts( 0 ), $next[ $due ] );
+		$this->assertSame( $this->ts( 0 ), $next[ $future ] );
+		$this->assertNull( $next[ $queued ] );
+		$this->assertSame( 'queued', $this->rows()[2]['state'] );
+	}
 }
