@@ -20,12 +20,12 @@ function newestRow(): Row | null {
 }
 
 /**
- * The newest row's state (or "no row"). Each look first runs what is due, as WP-Cron
- * would, and our group's due actions when Action Scheduler is the runner (Core\Jobs picks it when present).
+ * The newest row's state (or "no row") after running what is due, as WP-Cron would, and the send job once,
+ * as its runner would: Action Scheduler, when active, can hold a run made during setup for its stale wait.
  */
 function stateAfterDueJobs(): string {
 	runDueCron();
-	testsCli( 'wp action-scheduler run --group=perfheadless --force 2>/dev/null || true' );
+	testsCli( `wp eval 'Performant\\HeadlessToolkit\\Core\\Jobs::run( "send" );'` );
 	return newestRow()?.state ?? 'no row';
 }
 
@@ -82,7 +82,8 @@ test.describe( 'Refresh on publish (F3)', () => {
 		const title = `Lab post 1 ${ Date.now() }`;
 
 		await editTitle( page, admin, editor, id, title );
-		await expect.poll( stateAfterDueJobs, { timeout: 30_000 } ).toBe( 'sent' );
+		await expect.poll( () => stateAfterDueJobs() && revalidateCalls().length, { timeout: 30_000 } ).toBe( 1 );
+		expect( newestRow()?.state ).toBe( 'sent' );
 
 		const calls = revalidateCalls();
 		expect( calls ).toHaveLength( 1 );
