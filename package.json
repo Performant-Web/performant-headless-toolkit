@@ -10,6 +10,7 @@
 		"env": "wp-env",
 		"test:php": "wp-env run tests-cli --env-cwd=wp-content/plugins/performant-headless-toolkit vendor/bin/phpunit",
 		"test:e2e": "playwright test",
+		"test:examples": "node --test \"examples/next-app-router/*.test.ts\"",
 		"dist": "rm -rf dist && mkdir -p dist/performant-headless-toolkit && rsync -a --exclude-from=.distignore ./ dist/performant-headless-toolkit/"
 	},
 	"devDependencies": {
