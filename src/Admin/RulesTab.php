@@ -205,14 +205,14 @@ final class RulesTab {
 	private function render_preview( string $type, string $label ): void {
 		$posts = get_posts(
 			array(
-				'post_type'        => $type,
-				'post_status'      => 'publish',
-				'numberposts'      => 1,
-				'orderby'          => array(
+				'post_type'     => $type,
+				'post_status'   => 'publish',
+				'numberposts'   => 1,
+				'orderby'       => array(
 					'post_date' => 'DESC',
 					'ID'        => 'DESC',
 				),
-				'no_found_rows'    => true,
+				'no_found_rows' => true,
 			)
 		);
 		if ( ! $posts ) {
