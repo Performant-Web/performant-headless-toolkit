@@ -32,6 +32,8 @@ class RestTest extends LabTestCase {
 		array( 'POST', '/performant-headless/v1/changes/retry' ),
 		array( 'POST', '/performant-headless/v1/redirects' ),
 		array( 'DELETE', '/performant-headless/v1/redirects/1' ),
+		array( 'GET', '/performant-headless/v1/rules' ),
+		array( 'PUT', '/performant-headless/v1/rules' ),
 	);
 
 	public function set_up() {
@@ -44,6 +46,7 @@ class RestTest extends LabTestCase {
 		delete_option( Secret::OPTION );
 		delete_option( Settings::OPTION );
 		delete_option( Settings::STATE_OPTION );
+		delete_option( 'perfheadless_path_rules' );
 		update_option( 'permalink_structure', '/%postname%/' );
 		global $wp_rest_server;
 		$wp_rest_server = new \WP_REST_Server();
@@ -420,5 +423,25 @@ class RestTest extends LabTestCase {
 		}
 		global $wpdb;
 		$this->assertSame( 1, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}perfheadless_redirects" ) );
+	}
+
+	public function test_rules_get_and_put() {
+		$route = '/performant-headless/v1/rules';
+		$this->assertSame( '{"rules":{}}', wp_json_encode( $this->call( 'GET', $route )->get_data() ) );
+
+		$rules = array( 'post' => array( 'paths' => array( '/blog/{slug}/' ), 'tags' => array() ) );
+		$put   = $this->call( 'PUT', $route, array( 'rules' => $rules ) );
+		$this->assertSame( 200, $put->get_status() );
+		$this->assertSame( array( 'rules' => array( 'post' => array( 'paths' => array( '/blog/{slug}/' ), 'tags' => array() ) ) ), json_decode( wp_json_encode( $put->get_data() ), true ) );
+		$this->assertSame( wp_json_encode( $put->get_data() ), wp_json_encode( $this->call( 'GET', $route )->get_data() ) );
+	}
+
+	public function test_rules_put_bad_pattern_is_400_with_where() {
+		$bad = $this->call( 'PUT', '/performant-headless/v1/rules', array( 'rules' => array( 'post' => array( 'paths' => array( '/ok/', 'x/{id}/' ) ) ) ) );
+		$this->assertSame( 400, $bad->get_status() );
+		$this->assertSame( 'perfheadless_bad_rule', $bad->get_data()['code'] );
+		$data = $bad->get_data()['data'];
+		$this->assertSame( array( 'post', 'paths', 2 ), array( $data['post_type'], $data['list'], $data['line'] ) );
+		$this->assertFalse( get_option( 'perfheadless_path_rules' ) );
 	}
 }

@@ -9,6 +9,7 @@ namespace Performant\HeadlessToolkit;
 
 use Performant\HeadlessToolkit\Changes\Outbox;
 use Performant\HeadlessToolkit\Changes\Dispatcher;
+use Performant\HeadlessToolkit\Changes\Rules;
 use Performant\HeadlessToolkit\Core\RestBase;
 use Performant\HeadlessToolkit\Jobs\SendJob;
 use WP_Error;
@@ -114,6 +115,9 @@ final class Rest extends RestBase {
 		);
 		$this->admin_route( '/redirects/(?P<id>\d+)', 'DELETE', array( $this, 'delete_redirect' ) );
 
+		$this->admin_route( '/rules', 'GET', array( $this, 'get_rules' ) );
+		$this->admin_route( '/rules', 'PUT', array( $this, 'put_rules' ), array( 'rules' => array( 'type' => 'object' ) ) );
+
 		$list = array(
 			'type'  => 'array',
 			'items' => array( 'type' => 'string' ),
@@ -140,6 +144,27 @@ final class Rest extends RestBase {
 				'failed' => array( 'type' => 'boolean' ),
 			)
 		);
+	}
+
+	/**
+	 * GET /rules.
+	 */
+	public function get_rules(): WP_REST_Response {
+		return new WP_REST_Response( array( 'rules' => (object) Rules::get() ) );
+	}
+
+	/**
+	 * PUT /rules: check, then store; nothing is stored on a refusal.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function put_rules( WP_REST_Request $request ) {
+		$saved = Rules::save( (array) $request->get_param( 'rules' ) );
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
+		return new WP_REST_Response( array( 'rules' => (object) $saved ) );
 	}
 
 	/**
