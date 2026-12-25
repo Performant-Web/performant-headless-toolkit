@@ -41,7 +41,7 @@ test( 'an expired token is told apart', async () => {
 	} );
 } );
 
-test( 'every other answer is a plain failure', async () => {
+test( 'every other answer is a plain failure', async ( t ) => {
 	const answers: Array< [ number, unknown ] > = [
 		[ 401, { code: 'perfheadless_token_invalid' } ],
 		[ 403, {} ],
@@ -51,9 +51,12 @@ test( 'every other answer is a plain failure', async () => {
 		[ 200, { ...good, path: 'https://evil.example/' } ],
 		[ 200, 'not json' ],
 	];
+	// One subtest per answer, so a broken check names every case it lets through.
 	for ( const [ status, body ] of answers ) {
-		const p = await readPreview( 'a.b', 'https://cms.example', fake( status, body ).fetchFn );
-		assert.deepEqual( p, { ok: false, expired: false, status }, `${ status } ${ JSON.stringify( body ) }` );
+		await t.test( `${ status } ${ JSON.stringify( body ) }`, async () => {
+			const p = await readPreview( 'a.b', 'https://cms.example', fake( status, body ).fetchFn );
+			assert.deepEqual( p, { ok: false, expired: false, status } );
+		} );
 	}
 	const thrown = ( async () => {
 		throw new Error( 'down' );
