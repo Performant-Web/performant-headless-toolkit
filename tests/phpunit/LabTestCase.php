@@ -44,10 +44,16 @@ abstract class LabTestCase extends WP_UnitTestCase {
 		$xpath = new \DOMXPath( $doc );
 		$table = '//table[contains(concat(" ", normalize-space(@class), " "), " wp-list-table ")]';
 
-		$heads = array();
-		foreach ( $xpath->query( $table . '/thead/tr/th' ) as $th ) {
+		$heads     = array();
+		$primaries = array();
+		foreach ( $xpath->query( $table . '/thead/tr/th' ) as $i => $th ) {
 			$heads[] = trim( $th->textContent ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- a DOM property.
+			if ( false !== strpos( $th->getAttribute( 'class' ), 'column-primary' ) ) {
+				$primaries[] = $i;
+			}
 		}
+		// Core hides every heading after the primary one below 782 px, so the primary heading must be marked too.
+		$this->assertSame( array( 0 ), $primaries, 'Exactly the first heading is column-primary.' );
 		$body = $xpath->query( $table . '/tbody/tr' );
 		$this->assertSame( $rows, $body->length, 'Body rows.' );
 		foreach ( $body as $tr ) {
