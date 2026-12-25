@@ -260,6 +260,52 @@ class ScreenTest extends LabTestCase {
 		$this->drop_rows();
 	}
 
+	public function test_a_trashed_post_shows_its_title(): void {
+		$this->drop_rows();
+		$this->connect();
+		$post = self::factory()->post->create(
+			array(
+				'post_title'  => 'Trashed title',
+				'post_status' => 'trash',
+			)
+		);
+		$this->seed_rows( 1, 'sent', array( 'object_id' => $post ) );
+		$html = $this->activity();
+
+		$this->assertStringContainsString( 'Trashed title', $html );
+		$this->assertStringNotContainsString( '(deleted)', $html );
+		$this->drop_rows();
+	}
+
+	public function test_a_post_of_a_type_excluded_from_search_shows_its_title(): void {
+		$type = 'perfheadless_hidden';
+		register_post_type(
+			$type,
+			array(
+				'public'              => true,
+				'exclude_from_search' => true,
+			)
+		);
+		try {
+			$this->drop_rows();
+			$this->connect();
+			$post = self::factory()->post->create(
+				array(
+					'post_type'  => $type,
+					'post_title' => 'Hidden type title',
+				)
+			);
+			$this->seed_rows( 1, 'sent', array( 'object_id' => $post ) );
+			$html = $this->activity();
+
+			$this->assertStringContainsString( 'Hidden type title', $html );
+			$this->assertStringNotContainsString( '(deleted)', $html );
+			$this->drop_rows();
+		} finally {
+			unregister_post_type( $type );
+		}
+	}
+
 	public function test_the_empty_states(): void {
 		$this->drop_rows();
 		$this->connect( false );

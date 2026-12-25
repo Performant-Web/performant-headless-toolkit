@@ -258,12 +258,12 @@ final class ActivityTab {
 			}
 		}
 		if ( $ids['post'] ) {
-			// A batch read, not get_post() per row: a deleted id would query once each, and an evicted cache entry would show as deleted.
+			// One read by id, with every type and status named: 'any' leaves out trash and types excluded from search. get_post() per id would query once for each deleted id, since WordPress does not cache misses.
 			$posts = get_posts(
 				array(
 					'post__in'               => $ids['post'],
-					'post_type'              => 'any',
-					'post_status'            => 'any',
+					'post_type'              => get_post_types(),
+					'post_status'            => get_post_stati(),
 					'posts_per_page'         => count( $ids['post'] ),
 					'no_found_rows'          => true,
 					'update_post_meta_cache' => false,

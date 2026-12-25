@@ -71,6 +71,7 @@ The example files for the App Router (the revalidate route and its signature che
 * A save never waits for the frontend: after the response has gone the changes are sent in that same request, and where the response cannot be ended early (or on a bulk import or a very large save) the background job sends them.
 * WP-CLI: `performant-headless cleanup --network` removes the plugin's data from every site of a network.
 * Tools → Headless Toolkit has an Activity tab: the changes newest first, 50 a page, filtered by state; it opens first once the site is connected. While refresh is on it has Refresh everything, Refresh a path and Retry buttons, and the status line for failed changes links to them with Retry all.
+* The Activity tab shows the title of a trashed post, and of a post whose type is excluded from search, instead of "(deleted)".
 * The status header turns amber when changes could not be sent to the frontend (with a link to them and Retry all), or when the frontend isn't answering and changes are waiting to be sent.
 * Tools → Headless Toolkit has a Redirects tab: the redirects newest first, 50 a page, searchable by source, with Delete and a form to add one (works without JavaScript).
 * With "Send visitors to the frontend" on, a visitor of the WordPress address is sent to the same page on your frontend (302). Editors, feeds, robots.txt, sitemaps, files, wp-admin, and non-page requests stay on WordPress; filters `perfheadless_public_redirect` and `perfheadless_public_redirect_status` adjust it.
