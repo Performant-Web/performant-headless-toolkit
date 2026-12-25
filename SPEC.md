@@ -7,7 +7,7 @@
 | Slug | `performant-headless-toolkit` (free on WordPress.org when checked 2026-12-06; recheck before submission) |
 | Status | draft |
 | Category | site-health-performance |
-| Last updated | 2026-12-19 |
+| Last updated | 2026-12-25 |
 | Minimum versions | WordPress 6.8, PHP 8.0 (factory `research/PRODUCTION_PROFILE.md`). Pretty permalinks: with Plain permalinks the plugin can be connected, and its features stay paused and say why |
 | Research | factory `research/performant-headless-toolkit.md` (figures of 2026-12-06), rechecked in §4 and §16 |
 | Taste and defaults | factory [`design-guidance.md`](https://github.com/Performant-Web/factory/blob/main/design-guidance.md) |
@@ -80,6 +80,10 @@ This category has no low-star reviews to quote: the four plugins in the factory 
 | *HeadlessNext Connector:* a call on publish, update and delete that doesn't delay publishing; a secret; a settable route | v0.1 | F1, F3 |
 | *JAMstack Deployments:* start a full rebuild through a build hook (from its reviews) | later | §7 |
 | *WPGraphQL:* a GraphQL API | not doing: the frontend reads content through the REST API or WPGraphQL, whichever the site already has | — |
+| *On-Demand Revalidation:* custom paths and tags per post type, with placeholders (the **later** row above) | **v0.2**: extra paths and tags per post type on our screen, with placeholders, added to the sensible ones | F7 |
+| *Headless Mode:* set by a constant in `wp-config.php` (the **later** row above) | **v0.2**: a constant for each of the four switches | F11 |
+| *Faust.js, On-Demand Revalidation:* no redirect list is listed on their pages (read above), so these extend our own F4 and have no row of theirs | **v0.2**: redirects for a changed term address, for the child pages of a page whose address changed, and from the old slugs WordPress already stores | F8, F9, F12 |
+| *Faust.js:* previews for the App Router read the draft through a signed-in client (read above) | **v0.2**: `_embed` on our preview route, so a frontend gets the author, the featured image and the terms in one request | F10 |
 
 ## 5. Search keywords
 
@@ -119,6 +123,21 @@ On top of STANDARDS §1. Checked against §4: none leaves the product worse than
 | WP-CLI, Copy diagnostics, Site Health info | yes |
 
 The plugin does the whole job for one site with one frontend, and all of it is free: no account, no card, nothing sent to us.
+
+**Scope of v0.2** (all free, the same rule as above; each row is a flow in §8):
+
+| Capability | In v0.2 |
+| --- | --- |
+| Extra paths and tags per post type, with placeholders, set on our screen (F7) | **v0.2** |
+| Redirects when a public term's address changes (F8) | **v0.2** |
+| `wp performant-headless redirects import-old-slugs`: redirects from the old slugs WordPress already stores (F9) | **v0.2** |
+| `_embed` on the preview route (F10) | **v0.2** |
+| A constant in `wp-config.php` for each of the four switches (F11) | **v0.2** |
+| Refresh and redirects for the child pages of a page whose address changed (F12) | **v0.2** |
+
+These items of "Not doing (v1)" above are done in v0.2: per-post-type paths and tags, redirects for changed term addresses, importing the old slugs, a constant in place of the screen (the four switches only), `_embed`, and the child pages of a page whose slug changed. They stay as written: nothing in v0.2 changes the v0.1 text.
+
+**Not in v0.2 (decisions the owner has not taken).** Each is a change of a Must never rule, an outside connection, a dependency, new personal data, a deletion or migration, an uninstall change or a free-and-Pro move, so it is not specified here: rewriting URLs in content; a full rebuild through a build hook; an email when calls keep failing; the address or the secret in `wp-config.php`. Pro candidates stay where they are.
 
 **Not doing (v1), and why:**
 - **More than one frontend.** One address keeps the destination of every call obvious. A staging copy of the site connects to its own frontend.
@@ -435,6 +454,137 @@ WP-CLI (a person at the shell counts as the owner for Must never 5):
 - [ ] Given a CSV of 3 rows whose second has the source `old`, when `redirects import` runs, then 2 redirects are added, line 3 of the file is printed with its reason, and the exit code is 0.
 - [ ] Given a connected site and the lab answering 404, when `wp performant-headless refresh /hello/` runs, then the change is `failed` and the exit code is 1; given `refresh hello`, nothing is stored and the exit code is 2.
 
+## 8b. v0.2 flows
+
+The second version is written from what v0.1 marks **later**. Same rules as §8: every v0.2 flow says where its code lives, its empty, error and permission states and what it leaves out; capability for every admin screen, route and action is `manage_options` (filter `perfheadless_capability`); **v0.2 is done when every box below is ticked.** v0.2 issues do not wait for v0.1 to be released. Nothing here makes a request to any address but the frontend's, adds a dependency, or stores personal data.
+
+**Build order for v0.2.** Milestone 6: `SwitchConstants` (F11), the smallest and the one every later milestone's tests can use. Milestone 7: `Changes\Rules`, `Admin\RulesTab` and the Resolver's use of them (F7). Milestone 8: term redirects (F8) and `Redirects\OldSlugs` with its WP-CLI command (F9). Milestone 9: `Changes\Children` (F12). Milestone 10: `Preview\Embed` (F10). Each milestone adds its own status-header lines and diagnostics facts. Open question 7 touches milestone 8; 8 touches milestone 10.
+
+**F7 Extra paths and tags per post type (v0.2).** Code: `Changes\Rules` (store, check and expand the rules), `Admin\RulesTab` (the "Paths and tags" tab), and `Changes\Resolver`, which asks `Rules` for the extra lists of a post. Active when `refresh_on` is active (F3); the tab can be filled in at any time.
+
+*A rule* belongs to one tracked post type (`perfheadless_post_types`, F3's words) and has up to 10 *path patterns* and up to 10 *tag patterns*. Stored in the option `perfheadless_path_rules` (autoload off; one array keyed by post type name), read only by a request that writes a change. A pattern is text with placeholders in braces:
+
+| Placeholder | Becomes | Where |
+| --- | --- | --- |
+| `{id}` | the post's id | paths, tags |
+| `{type}` | the post type's name | paths, tags |
+| `{slug}` | the post's slug, as WordPress stores it (already percent-encoded for non-ASCII) | paths, tags |
+| `{path}` | the post's own path (F3), without its trailing slash | paths |
+| `{parent_path}` | the path of the post's parent, without its trailing slash; empty when it has none | paths |
+| `{year}`, `{month}` | the post's date in the site's time zone, `2026` and `12` | paths, tags |
+
+*A path pattern* starts with `/`, has no `?`, `#` or white space, is 1,024 characters at most after expanding, and uses only placeholders of the table; *a tag pattern* is 1 to 256 characters after expanding, with no white space. A rule that breaks this is refused with the line and the reason ("Use only {id}, {type}, {slug}, {path}, {parent_path}, {year} and {month}"; "A path starts with /"; "At most 10 patterns per list"). At most 20 post types have a rule.
+
+*How it is used.* For every post that `Resolver` handles, the expanded patterns of its type are added **after** the lists of F3's table and before the filter `perfheadless_change`, without duplicates, so the sensible paths and tags are never lost and the 25-entry cut (F3) falls on the extra ones first. An expanded value that breaks the rules above (an empty `{slug}` giving `//`) is skipped, and a skip is written once to the event log with the pattern. The paths of the extras count against F3's 25 and the batch's 100. A rule changes nothing for terms, for "Refresh a path" or for "Refresh everything".
+
+*The tab* lists the tracked post types, each with a path box and a tag box (one pattern a line), the placeholder table, and a Save button; a plain form post with a nonce (F6). It is shown while the site is connected. A preview line shows the expansion for the type's newest public post. Saving with every box empty removes the rules. Rules are kept while refresh is off and when the site is disconnected; they do nothing then.
+
+*States.* Empty (no rules): "No extra paths or tags. Every change sends the post's own path, the front page, its archives and its terms." Error: the refused line, with the form kept as typed and nothing stored. Not connected: the tab shows F1's empty state. A post type that is no longer tracked: its rule stays, is shown greyed with "This post type is not tracked now", and is not used. Permission: a subscriber or a logged-out request gets 403 or 401 from the route and the screen.
+
+Out of scope: rules for terms or taxonomies; replacing the sensible lists instead of adding to them (the filter `perfheadless_change` does that); placeholders from custom fields.
+
+- [ ] Given post type `post` has the path pattern `/blog/{slug}/` and the tag pattern `slug-{slug}`, and post 123 `/hello/` in category 5 is published, then the POST's `paths` are `["/hello/","/","/category/news/","/blog/hello/"]` and `tags` `["post-123","type-post","term-5","slug-hello"]`.
+- [ ] Given the pattern `/x/{nope}/`, `x/{id}/`, `/x/?y={id}/`, or 11 path patterns, then each is refused with its reason and nothing is stored.
+- [ ] Given a hierarchical type with `{parent_path}/team/{slug}/` and a child page at `/about/us/`, then `/about/team/us/` is added; for a page with no parent the pattern gives `/team/<slug>/`.
+- [ ] Given a rule and refresh is off, then no change is written and no request is made; given it is switched on, the rule is used with no further step.
+- [ ] Given rules that would add 30 paths to a change that has 3, then 25 paths are sent, the 3 first, and the log has no skip line.
+- [ ] Given a rule for `page` and a post of another type is published, then its lists are as in F3.
+- [ ] Given a rule is saved while a `queued` change exists, then that change is unchanged (rules apply to changes written afterwards).
+- [ ] Given a subscriber or a logged-out request for `GET /rules` or `PUT /rules`, then 403 or 401.
+- [ ] Empty state of the tab: as above.
+
+**F8 Redirects for changed term addresses (v0.2).** Code: `Changes\Watcher` (reads a term's path before and after), `Redirects\Store` (the same three steps as F4). Recorded whenever the plugin is active and permalinks are not Plain, connected or not, like F4; the list is served only while `redirects_on` is active.
+
+*When.* A public term (F3's words) whose archive path differs after an edit, compared without trailing slashes: its slug changed, or its parent did in a taxonomy whose permalinks carry the parents. `Watcher` reads the path before on `edit_terms` and the path after on `shutdown` at priority 5, with F4's post rule. `Store` then runs F4's steps 1 to 3 for the term, with origin `auto` and `object_id` 0 (the table has no column for a term; a term's redirects are kept when the term is deleted, as a hand-made one is, and are removed by the owner). Children of a hierarchical term whose path changed because their parent's did are not followed (as the child pages of §7 were in v0.1): "Refresh everything" refreshes them, and F12's rule does not apply to terms.
+
+*The refresh call.* When refresh is active, the term's change (F3's `term` row) also carries the old path, and the tags are as in F3.
+
+*The cap and the log* are F4's: at the cap a new row is skipped, written to the event log with the two paths, and the status header says so.
+
+*States.* Nothing to show on its own screen: the redirects appear on the Redirects tab with Origin "Automatic". Error: the table cannot be written: the status header's red table line (F6). Permission: as F4.
+
+Out of scope: a redirect for a term that is deleted; the archive's pages (`/page/2/`) and feeds; terms of non-public taxonomies.
+
+- [ ] Given public term 5 at `/category/news/`, when its slug becomes `latest`, then one redirect exists: source `/category/news`, destination `/category/latest/`, permanent, origin `auto`, `object_id` 0, and the list has it.
+- [ ] Given that, when the slug becomes `updates`, then `/category/news` and `/category/latest` both have the destination `/category/updates/`; given it becomes `news` again, no redirect has the source `/category/news`.
+- [ ] Given refresh is on, then the change for that edit has `paths` `["/category/latest/","/category/news/"]` and `tags` `["term-5","tax-category"]`.
+- [ ] Given a term's description changes, a term of a non-public taxonomy changes, or the permalink structure is Plain, then the table does not change.
+- [ ] Given 5,000 redirects, then no row is added, the log has the two paths and the status header is amber with the cap text.
+- [ ] Given term 5 is deleted, then its redirects stay and no `auto` post redirect is touched.
+- [ ] Given the redirect list is not published, then `GET /redirects` is 404 and the table still records.
+
+**F9 Redirects from the old slugs WordPress stores (v0.2).** Code: `Redirects\OldSlugs` (reads the old slugs of one batch of posts and builds the pairs), `Cli` (the command). WP-CLI only; a person at the shell counts as the owner for Must never 5. It needs no connection and no switch, and makes no request.
+
+`wp performant-headless redirects import-old-slugs [--dry-run]`. It reads the old slugs WordPress keeps for a post (the meta of the old-slug redirect; open question 7) of public posts of tracked, non-hierarchical post types (WordPress's own old-slug redirect skips hierarchical ones), 200 posts at a time until none is left, and for each old slug builds the path the post would have with that slug in place of its own (the post object's copy gets the old `post_name` and `get_permalink()` is asked; the stored post is not touched). Each pair (source: the old path; destination: the post's current path) is checked by F4's rules and added with origin `auto` and the post's id, so deleting the post removes them. Skipped, with the post id, the old slug and the reason: the source equals the destination; a redirect with that source exists; the old slug is now the slug of another public post of the same type ("That address is in use"); the cap is reached (the command stops there). The old slugs are read and left in place: nothing is deleted or moved. The list is rebuilt once at the end. `--dry-run` prints the same lines and writes nothing.
+
+Output: the number added, and one line per skipped slug. Exit codes as F6: 0 when it finished (skipped rows included); 1 when a table is missing or the cap stopped it. Bounded work: 200 posts a batch, and at most `perfheadless_max_redirects` rows can be added.
+
+*States.* Empty: "No old slugs found." Error: a missing table, exit 1. Permission: the command runs as the shell user.
+
+Out of scope: hierarchical post types; a button on the screen; removing the old slugs; keeping WordPress's own old-slug redirect from running.
+
+- [ ] Given public post 123 now at `/hello-world/` with the old slug `hello`, when the command runs, then one redirect exists: source `/hello`, destination `/hello-world/`, permanent, origin `auto`, `object_id` 123, and the output says 1 added.
+- [ ] Given `--dry-run`, then the same lines are printed and the table is unchanged.
+- [ ] Given the old slug is now another public post's slug, then it is skipped with "That address is in use"; given a manual redirect with that source, skipped with F4's message.
+- [ ] Given a draft or a private post, or a page, then nothing is read for it.
+- [ ] Given 5,000 redirects, then the command stops, prints the cap text and exits 1; given it is run twice, the second run adds none.
+- [ ] Given no old slugs, then "No old slugs found." and exit 0.
+- [ ] Given post 123 is then deleted for good, then the redirects with its id are gone.
+
+**F10 `_embed` on the preview route (v0.2).** Code: `Preview\Embed` (builds the embedded resources), called by `Preview\Route`. Active when previews are (F2).
+
+`GET /preview?token=<token>&_embed=1` (or `true`) adds `post._embedded` to F2's 200 body; without it the body is F2's. The check order of F2's table is unchanged and runs first, so a request that gets no 200 gets no embed. Only three of the post's links are embedded: `author`, `wp:featuredmedia` and `wp:term`. They are built by WordPress's own REST server for the post's links, while the current user is the token's user (set and set back, as F2 does), in the `view` context, so no field of the `edit` context is ever included. Every other link (`replies`, `version-history`, `up`, `wp:attachment`, `predecessor-version`, and any added by a plugin) is dropped from `_embedded` and from `post._links`. An embedded item that WordPress refuses to the token's user is left out of its list; it never turns a 200 into an error. `_fields` is still ignored. The body is still `no-store` and `noindex`.
+
+*States.* Empty: a post with no author link, image or terms has `_embedded` with empty or absent keys; the body is still 200. Error: a fault while embedding gives the plain 200 body with `post._embedded` absent and one line in the event log (kind and code only, no content). Permission: F2's, and no other.
+
+Out of scope: `_embed` with a list of relations; `_fields`; embedding in any other route.
+
+- [ ] Given a valid token for a draft with an author, a featured image and two categories, when `GET /preview?token=<t>&_embed=1` is requested logged out, then the body has `post._embedded.author` (1), `wp:featuredmedia` (1) and `wp:term` (a list of terms), and no other key.
+- [ ] Given no `_embed`, then the body is byte-for-byte F2's.
+- [ ] Given an invalid, expired or wrongly signed token with `_embed=1`, then F2's answer, with no `_embedded`.
+- [ ] Given the author's `edit`-context fields (an email), then they are in no part of the body.
+- [ ] Given a plugin adds a link to the post, then it is not in `_embedded` or `_links`.
+- [ ] Given the featured image is deleted, then `wp:featuredmedia` is absent and the answer is 200.
+- [ ] Given `_embed=1`, then no table of ours is read and no HTTP request is made (§10).
+
+**F11 A constant for each switch (v0.2).** Code: `SwitchConstants` (reads the four constants and says which one owns each switch), used by `Connection` when it decides whether a feature is active, and by `Admin\ConnectionTab`.
+
+The constants are `PERFHEADLESS_PREVIEW_ON`, `PERFHEADLESS_REFRESH_ON`, `PERFHEADLESS_REDIRECTS_ON` and `PERFHEADLESS_PUBLIC_REDIRECT_ON`, for the switches `preview_on`, `refresh_on`, `redirects_on` and `public_redirect_on`. A constant that is defined and is `true` or `false` (a real boolean) owns its switch: the stored value is ignored, and a feature is *active* (§8) by the constant's value when the site is connected and permalinks are not Plain. A constant of any other type is ignored, and the tab says so ("PERFHEADLESS_REFRESH_ON must be true or false; the saved switch is used"). A constant does not connect the site: with no address and secret saved, nothing is sent, served or redirected (Must never 5 holds, because the owner who wrote the line also saved the frontend). The address, the routes and the secret have no constant.
+
+*On the screen.* A switch owned by a constant is shown on or off, disabled, with "Set in wp-config.php". Saving the form leaves the stored value of that switch alone. `POST /connection` with a value for an owned switch is refused with 400 `perfheadless_switch_constant`. Disconnect switches the stored values off; a constant stays, and the feature is inactive because the site is not connected. When a constant turns refresh off, unsent changes are `cancelled` on the next visit to our screen or the next change, as when the switch is turned off (F3). Copy diagnostics lists which switches a constant owns (the names, not the values of anything else). Reading a constant costs no query.
+
+*States.* Empty: no constant defined, the tab is as in F1. Error: a wrongly typed constant, as above. Permission: a constant is changed in the file by whoever deploys the site; nothing in the plugin writes it.
+
+Out of scope: the address, the routes or the secret in a constant; constants for the other settings.
+
+- [ ] Given `PERFHEADLESS_PUBLIC_REDIRECT_ON` is `true`, the site is connected and the stored switch is off, then a logged-out request for `/hello/` is redirected as in F5, and the tab shows the switch on and disabled with "Set in wp-config.php".
+- [ ] Given the constant is `false` and the stored switch is on, then no redirect is made.
+- [ ] Given the constant is `"yes"` or `1`, then it is ignored, the stored switch is used and the tab says so.
+- [ ] Given the constant is `true` and the site is not connected, then no request is made, nothing is served and nothing is redirected.
+- [ ] Given `POST /connection` with `refresh_on` and `PERFHEADLESS_REFRESH_ON` defined, then 400 `perfheadless_switch_constant` and nothing is stored.
+- [ ] Given Disconnect with a constant that is `true`, then the stored switches are off, no feature is active and the constant is untouched.
+- [ ] Given no constant is defined, then F1 to F5 behave exactly as in v0.1, with +0 queries.
+
+**F12 Child pages of a page whose address changed (v0.2).** Code: `Changes\Children` (the descendants of a hierarchical post whose path changed, with their paths before and after), used by `Watcher`, `Resolver` and `Redirects\Store`. It runs only when a public, hierarchical post's path changed (F3's `post_updated` row and F4's rule).
+
+*Which.* The public descendants of the post, in tracked hierarchical post types, 200 at most, lowest id first (filter `perfheadless_max_children`, 1 to 1,000). Their paths before are read on `pre_post_update` together with the post's own; their paths after on `shutdown` at priority 5 (F3). A descendant whose path is the same after is skipped. More than 200: the first 200 are handled and the log has one line with the count; the owner can press "Refresh everything" for the rest.
+
+*Redirects.* F4's steps 1 to 3 run for each, with the descendant's id and origin `auto`, so deleting a descendant removes its redirects, and the chain rule of step 2 keeps them to one hop. The cap rule of F4 holds, row by row.
+
+*Refresh.* When refresh is active, the new and old paths of up to 20 descendants (lowest id first) are added to the parent's change after its own lists (F3's 25-path cut applies), and its tags gain `post-<id>` for the same descendants. A parent with more than 20 changed descendants also stores a `queued` change with reason `all`, path `/` and the detail "Replaced for <n> child pages" (F3's rule 1 of storing makes the rest of the wait free).
+
+*States.* Empty: a page with no public descendants does nothing more than F3 and F4 do. Error: as F3 and F4. Permission: as F3 and F4.
+
+Out of scope: non-hierarchical types; terms (F8); descendants that are not public; page templates.
+
+- [ ] Given page `/about/` with public child `/about/team/` and grandchild `/about/team/jo/`, when the parent's slug becomes `company`, then the redirects `/about` → `/company/`, `/about/team` → `/company/team/` and `/about/team/jo` → `/company/team/jo/` exist, permanent, origin `auto`, each with its own post id.
+- [ ] Given refresh is on, then the POST's `paths` contain the new and the old path of the parent and of both descendants, and `tags` contain their `post-<id>`.
+- [ ] Given a draft child and a private child, then neither gets a redirect nor a path.
+- [ ] Given 250 public children, then 200 are handled, the log says so, a `queued` change with reason `all` exists, and the status header is as F3's.
+- [ ] Given a parent's slug changes and a child's own slug had a redirect from an earlier change, then every redirect has the newest destination.
+- [ ] Given a page whose slug does not change, a post of a non-hierarchical type, or a page with no children, then the table and the lists are as in v0.1.
+- [ ] Given the page is saved with the same slug twice, then no redirect or change is added the second time.
+
 ## 9. Design
 
 - **Components** (25, one job each; CORE excluded): `Connection` (the address, routes and switches: rules, storage, "active"), `Secret` (the only class that reads the secret: store, replace, delete, sign), `ConnectionCheck` (the two test calls and their lines), `Preview\Token` (make and verify), `Preview\Redirector` (the handoff on `template_redirect`), `Preview\Route` (the preview answer), `Changes\Watcher` (hooks to changes and path changes), `Changes\Resolver` (paths and tags), `Changes\Outbox` (the table: add, merge, collapse, claim, states), `Changes\Sender` (one batch: body, call, answer to states), `Changes\Dispatcher` (when to send), `Redirects\Store` (the table and its rules), `Redirects\Map` (build, store and serve the list), `PublicRedirect` (F5), `Jobs` (the job definitions on CORE C5: `SendJob` and the daily `CleanupJob`), `Admin\Screen` (the menu, the header, the tab switch and the nonce check), `Admin\ConnectionTab` (the Connection tab's form), `Admin\ActivityTab` (the Activity tab: list, buttons, Retry), `Admin\RedirectsTab` (the Redirects tab: list, search, add, delete), `Admin\Foot` (the foot of every tab: Keep data and the diagnostics text area), `Diagnostics` (the facts behind the diagnostics block and Site Health; `Status` hands them on), `Rest` (the routes), `Status` (the status header, the guide links, Site Health info, the diagnostics block's content), `Cli`, `Lifecycle` (activation, migrations, per-site tables, uninstall, the privacy-policy text).
@@ -542,6 +692,38 @@ No route ever returns the secret; `POST /connection` answers with the settings a
 | `src/Lifecycle.php` | §14 | administrator, network administrator |
 | `examples/next-app-router/*` | F1 (shown), F2, F3, F4 (the contract) | developer |
 
+## 9b. Design additions in v0.2
+
+- **Components added in v0.2** (6, one job each; the 25 above stay): `SwitchConstants` (F11: which switch a constant owns), `Changes\Rules` (F7: store, check and expand the per-type patterns), `Changes\Children` (F12: descendants of a changed page and their paths), `Redirects\OldSlugs` (F9: read the old slugs and build the pairs), `Preview\Embed` (F10: the embedded resources), `Admin\RulesTab` (F7: the "Paths and tags" tab). `Changes\Watcher` also reads term paths (F8). `Cli` gains one command (F9).
+- **Stored data added in v0.2.**
+
+| Setting / stored data | Where stored | Default | Removed on uninstall? |
+| --- | --- | --- | --- |
+| The per-type path and tag patterns (F7) | option `perfheadless_path_rules` (autoload off; one array keyed by post type) | none | yes, with the other options (even with "Keep data", as the settings are) |
+
+No table changes, no new column, no migration of existing rows, no new autoloaded option (§10's 800 bytes are unchanged), no transient and no token. The four constants of F11 are read, never written.
+
+- **REST added in v0.2** (admin routes need `manage_options` and the REST nonce, C4's error shape):
+
+| Method and path | Who | Does | Refuses with |
+| --- | --- | --- | --- |
+| `GET /rules` | admin | the saved patterns | — |
+| `PUT /rules` (`rules`: the array keyed by post type) | admin | checks and saves F7's patterns | 400 `perfheadless_bad_rule` with the post type, the line and the reason |
+| `GET /preview?token=&_embed=1` | anyone holding a valid token | F10 | F2's table |
+
+`POST /connection` also answers 400 `perfheadless_switch_constant` (F11). The screen's "Paths and tags" tab is a plain form post with a nonce that calls the same code as `PUT /rules`.
+- **Hooks added in v0.2.** Filter: `perfheadless_max_children( int $max )` (F12, 1 to 1,000). `perfheadless_change` (v0.1) receives the lists after F7's extras are added. No filter changes where calls go.
+- **Component → flows map, v0.2.**
+
+| Component (path) | Flows | Roles |
+| --- | --- | --- |
+| `src/SwitchConstants.php` | F11, F1 to F5 (activity) | administrator (reads the screen); whoever deploys the site (the constants) |
+| `src/Changes/Rules.php`, `src/Admin/RulesTab.php` | F7 | administrator; subscriber and logged-out (refused) |
+| `src/Changes/Children.php` | F12, F3, F4 | administrator, editor (changing a slug) |
+| `src/Redirects/OldSlugs.php` | F9 | shell user |
+| `src/Preview/Embed.php` | F10 | anyone holding a valid token |
+| `src/Changes/Watcher.php`, `src/Redirects/Store.php` | F8 | administrator, editor (changing a term) |
+
 ## 10. Performance budget
 
 | Context | Budget | How measured |
@@ -557,6 +739,19 @@ No route ever returns the secret; `POST /connection` answers with the settings a
 | Rebuilding the list at 5,000 redirects | 3 queries of ours (read the rows, write the list and its version); under 200 ms (nightly) | product fixture |
 | Our screen, 5,000 changes and 5,000 redirects | 8 queries of ours or fewer per tab; under 300 ms server time (nightly) | product fixture `tests/fixtures/headless`, which seeds both tables directly |
 | Autoloaded options | the two autoloaded values together under 800 bytes with every field at its longest | autoload test (STANDARDS §4.3) |
+
+## 10b. Performance budget in v0.2
+
+| Context | Budget | How measured |
+| --- | --- | --- |
+| Front-end page, every switch at its default, no constant defined | still +0 queries, and no script, style or markup of ours (F7, F11 and F12 add nothing to a page load) | the v0.1 gate |
+| A request with a constant owning a switch | +0 queries (a constant is read from memory) | a test on that request |
+| Saving a public post with refresh on and a rule for its type | +1 query of ours (the rules option, autoload off, read once per request) on top of §10's count; none when the type has no rule is read | the perf mu-plugin's per-caller count |
+| Saving a hierarchical page whose path changed, with up to 200 public descendants | at most 4 queries of ours more than §10's count (find the descendants, read the redirect rows for them, write them, write the list); the rest is memory | the perf mu-plugin's count |
+| Changing a public term's slug | at most §10's count for a changed post (3 queries per changed object, 8 for the redirect rows and the list) | the same |
+| `GET /preview?token=&_embed=1` | no table of ours read; no HTTP request; the embed is WordPress's own REST work for 3 links and is not counted | a test on that request |
+| `wp performant-headless redirects import-old-slugs` | 200 posts a batch; no request; 1 write of the list at the end | a CLI test on the large fixture |
+| The "Paths and tags" tab | 2 queries of ours or fewer; under 300 ms server time (nightly) | product fixture |
 
 ## 11. Compatibility
 
@@ -595,6 +790,23 @@ No route ever returns the secret; `POST /connection` answers with the settings a
 
 Edge cases to test, each with its expected result: WordPress in a subdirectory (paths have the home path removed; F5 maps `/cms/x/` to `/x/`); a frontend address with a path (routes and F5's target are built under it; change paths don't include it); a static front page (its path is `/`); a post with 30 categories (20 term paths and tags are sent, lowest ids first); a page whose parent changes (its path changes, so the old path is sent and a redirect is added); a parent page whose slug changes (the parent gets its refresh and its redirect; its child pages get neither, the limit §7 states); a `%category%` permalink structure and a post moved to another category, from the block editor and from the classic editor (both send the old and the new path and add one redirect); a permalink structure with dates (the same); a slug with non-ASCII characters (stored and sent percent-encoded as WordPress builds it); Plain permalinks (the features are paused, the header is red, nothing is written or sent); a post scheduled for later that goes live in WP-Cron (the call is made in that request); 150 posts published in one request (no call in the request, `SendJob` sends them in batches); a secret replaced while changes are waiting (they are sent with the new one at once); two saves of the same post within one second (two calls when both can send, or one merged change when the first is still `queued` or `waiting`); the server's clock 10 minutes off (the frontend answers 401, the fix names the clocks); the job runner on Action Scheduler and on plain WP-Cron (the same results).
 
+## 12b. Tests that prove it, v0.2
+
+The headless lab and the fixture of §12 are used as they are. The fixture gains: a page with a child and a grandchild, a hierarchical page tree of 250 children for the large run, a post with an old slug stored by WordPress, a category with a changed slug, a post with an author, a featured image and two categories. Constants are tested in PHPUnit by a process per case (a constant can't be undefined).
+
+| Flow | Test (type, file) | Passes when |
+| --- | --- | --- |
+| F7 | PHPUnit `Changes/RulesTest`, `ResolverTest` (cases added), `RestTest`; Playwright `rules.spec` | every F7 criterion; every refusal line; the 25-entry cut falls on the extras; the tab works without JavaScript |
+| F8 | PHPUnit `Changes/WatcherTest` (term cases), `Redirects/StoreTest`, `MapTest`; Playwright `redirects.spec` (term case) | every F8 criterion; no chain and no loop after any sequence of three term slug changes |
+| F9 | PHPUnit `Redirects/OldSlugsTest`; WP-CLI `CliTest` | every F9 criterion; the dry run writes nothing; a second run adds nothing |
+| F10 | PHPUnit `Preview/EmbedTest`, `Preview/RouteTest` (cases added); Playwright `permissions.spec` (cases added) | every F10 criterion; no `edit`-context field in any body; no other link embedded; the plain body is unchanged |
+| F11 | PHPUnit `SwitchConstantsTest`, `ConnectionTest`, `RestTest`; Playwright `connect.spec` (case added) | every F11 criterion, each in its own process |
+| F12 | PHPUnit `Changes/ChildrenTest`, `Redirects/StoreTest`, `Changes/ResolverTest`; Playwright `redirects.spec` (page tree case) | every F12 criterion; 200 handled of 250 |
+| Must never 1, 3, 4, 5, 6, 8, 9 | the v0.1 tests of the same names, re-run | unchanged: `_embed` returns no draft but the token's post and its three links; rules and constants make no request and send no secret; extras and children never name a draft or a private post; the caps hold; no content is rewritten |
+| §14 | the upgrade and uninstall suites (C12, C14) | upgrading from v0.1 changes no row; the leftover scan is empty after uninstall, `perfheadless_path_rules` included |
+
+Edge cases to test, each with its expected result: a rule whose `{slug}` expands to nothing (the path is skipped, one log line); a rule for a post type that stops being tracked (kept, greyed, unused); a post with 30 categories and a rule (the 25-entry cut keeps the sensible lists first); a term slug changed three times in one request (one redirect, to the final path); a term moved under another parent in a taxonomy whose permalinks carry the parents (the term's own redirect only); an old slug that was reused by a new post of the same type (skipped); a constant defined as `true` before the site is connected, then the site connected (features switch on only at that moment, and no earlier request was made); a constant removed from `wp-config.php` (the stored switch applies again); a parent page trashed (F3's `unpublish`; its children are not followed in v0.2); a parent whose slug changes back (the descendants' redirects are removed by F4's step 1); `_embed=1` for a post whose author was deleted.
+
 ## 13. Privacy, security and outside connections
 
 Every connection below exists because the owner saved a frontend and switched that feature on, except the test call, which the owner starts by pressing Test connection on a connected site, whatever the switches (STANDARDS N4). Each is listed in the readme's "External services" section with what is sent. The only outside host is the frontend the owner named.
@@ -626,6 +838,10 @@ What each answer does (the exact texts are in F3's answer table and F1's test ta
 - **Personal data:** none stored. Changes hold paths and tags; redirects hold addresses. A preview token carries a user id and lives in the editor's browser and the frontend's cookie, not in WordPress. No exporter or eraser is needed. `Lifecycle` registers privacy-policy text (CORE C13) saying that the site tells its frontend which public pages changed and may send visitors to it.
 - **Security beyond STANDARDS §3:** the two public routes are read-only. The preview route checks the token before it loads a post, answers the same 401 for a missing, malformed or wrongly signed token, and compares signatures with `hash_equals()`. A token can't be widened: the post and the user are inside the signed payload. Redirect sources and destinations are owner input: stored through `$wpdb->prepare()`, escaped on output, and a destination starting with `//` is refused. The frontend's answer is untrusted text: only its code is acted on, and the 200-character excerpt is escaped where it is shown.
 
+## 13b. Privacy, security and outside connections in v0.2
+
+v0.2 adds **no outside connection**: no new host, no new kind of call, no new data sent. The change call of F3 may carry more paths and tags that are public now or were public just before (Must never 6 holds for F7's patterns, F8's term paths and F12's descendants, all of which are read from public posts and terms only; a draft's or a private child's path is never added). The preview route (F10) still returns only the token's post and three of its links, as the token's user may see them, in the `view` context. The readme's "External services" section is unchanged. No personal data is stored: the patterns are site configuration, redirects hold addresses, and the four constants hold booleans. No exporter, eraser or privacy-policy text changes. F7's patterns are owner input: checked as §8b says, stored through `update_option()`, escaped on output; expanded values are checked again before use. F9 reads post meta and writes F4's rows only.
+
 ## 14. Install, upgrade, deactivate, uninstall
 
 - **Activate:** creates and verifies both tables and sets `perfheadless_db_version` (failure shows on our screen, never a fatal). Registers the hooks; every feature is off. When the redirects table has rows (a reinstall after "Keep data"), it rebuilds the stored list. Makes no request and shows no notice; schedules only the daily `CleanupJob`.
@@ -633,6 +849,12 @@ What each answer does (the exact texts are in F3's answer table and F1's test ta
 - **Deactivate:** stops the jobs. Keeps the tables, the log, the settings and the secret. While deactivated nothing is watched, sent or redirected, and the two public routes don't exist. On reactivation the switches are as they were, and `SendJob` is started if changes are unsent.
 - **Uninstall:** drops both tables, the event log, every option and the scheduled jobs; on a site with Action Scheduler it also deletes our group's actions, their log lines and the group row (cancelling keeps them). With "Keep data" ticked, the two tables and the log stay; the secret is deleted regardless.
 - **Multisite:** as §11. Uninstall walks the network's sites 100 at a time in the request WordPress gives it. For a network too large to finish that way, the readme says to run `wp performant-headless cleanup --network` first: it does for each site what uninstall does (honouring that site's "Keep data"), then sets the network option `perfheadless_cleaned`. While that option is set, no table is created or tried on any site, every hook of ours returns at once, our screen shows one line in place of the tabs ("The plugin's data was removed from this network. Delete the plugin, or activate it again to start over."), and uninstall skips the walk; uninstall deletes the option, and activating the plugin again clears it.
+
+## 14b. Install, upgrade, deactivate, uninstall in v0.2
+
+- **Upgrade from v0.1:** no table or column changes and no change of existing rows; the version stays one migration step (C12) that adds nothing but the option's default (none). v0.1 behaviour is identical until a rule is saved, a constant is defined, a term or a parent page changes, or the command is run.
+- **Deactivate:** as v0.1: nothing is watched, sent or redirected; rules, constants' effects and redirects wait.
+- **Uninstall:** as v0.1; it removes the one option v0.2 adds (`perfheadless_path_rules`) with the other options, "Keep data" included. Term and descendant redirects are rows of the redirects table and follow the table's rule. Nothing else is stored.
 
 ## 15. Open questions
 
@@ -642,6 +864,9 @@ What each answer does (the exact texts are in F3's answer table and F1's test ta
 4. **Whether Next.js reports a request path with non-ASCII characters in the same percent-encoding WordPress builds.** *The developer confirms with the examples' test in milestone 4; if they differ, the example lookup compares both forms.*
 5. **The guide addresses for `Status::GUIDES`.** Until a guide exists its key shows no link.
 6. **Whether a call can be tied to the address that was just checked** (cURL's resolve option, reached through WordPress's `http_api_curl` action), so that a name can't answer differently between the check and the call. *Settled in milestone 1 (`Connection`): not tied. cURL's resolve option could carry the checked addresses to one request, but it can't be exercised here (the sandbox has no DNS and no network), so F1's rule stands as written: `check_before_call()` runs immediately before each call with a fresh lookup. Pinning can be added later without changing the callers.*
+
+7. **The name of the post meta WordPress keeps for old slugs, and whether it is kept for every type and for every slug change** (F9). *The developer reads WordPress's own `wp_old_slug_redirect()` and the function that saves old slugs in milestone 8, writes the name and the cases in `Redirects\OldSlugs`, and adds a test with a post whose slug changed twice. F9's rules don't change.*
+8. **How WordPress's REST server builds embedded resources for a list of links when the current user is set by hand** (F10). *The developer confirms in milestone 10 that the three links are embedded as the token's user in the `view` context and that no other link or `edit` field appears; if the server's embed can't be limited that way, `Preview\Embed` builds the three items itself from the same controllers. F10's body doesn't change.*
 
 ## 16. Sources
 
