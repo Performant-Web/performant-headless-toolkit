@@ -24,7 +24,7 @@ final class Diagnostics {
 	/**
 	 * The facts Site Health shows; WordPress's own sections already cover the rest.
 	 */
-	public const SITE_HEALTH_KEYS = array( 'Plugin', 'Database version', 'Connected', 'Switches', 'Keep data', 'Permalinks', 'Flush function', 'Job runner', 'SendJob', 'CleanupJob', 'Changes', 'Last call', 'Redirects', 'Problems' );
+	public const SITE_HEALTH_KEYS = array( 'Plugin', 'Database version', 'Connected', 'Switches', 'Constants', 'Keep data', 'Permalinks', 'Flush function', 'Job runner', 'SendJob', 'CleanupJob', 'Changes', 'Last call', 'Redirects', 'Problems' );
 
 	/**
 	 * Build with the connection and the status header's current line.
@@ -129,7 +129,7 @@ final class Diagnostics {
 		);
 		$on       = array();
 		foreach ( $switches as $name => $key ) {
-			$on[] = $name . ' ' . ( $settings[ $key ] ? 'on' : 'off' );
+			$on[] = $name . ' ' . ( SwitchConstants::effective( $key, (bool) $settings[ $key ] ) ? 'on' : 'off' );
 		}
 		$structure = (string) get_option( 'permalink_structure' );
 
@@ -138,10 +138,20 @@ final class Diagnostics {
 			'Database version' => (string) get_option( Lifecycle::VERSION_OPTION, 'none' ),
 			'Connected'        => $this->yes( $this->connection->is_connected() ),
 			'Switches'         => implode( ', ', $on ),
+			'Constants'        => $this->constants(),
 			'Keep data'        => $this->yes( (bool) get_option( Lifecycle::KEEP_DATA_OPTION ) ),
 			'Permalinks'       => '' === $structure ? 'Plain' : $structure,
 			'Flush function'   => $this->yes( function_exists( 'fastcgi_finish_request' ) ),
 		);
+	}
+
+	/**
+	 * The names of the constants that own a switch.
+	 */
+	private function constants(): string {
+		$names = array_map( array( SwitchConstants::class, 'name' ), array_keys( SwitchConstants::owned() ) );
+
+		return $names ? implode( ', ', $names ) : 'none';
 	}
 
 	/**

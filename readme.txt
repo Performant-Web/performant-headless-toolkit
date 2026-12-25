@@ -53,6 +53,10 @@ Set `WORDPRESS_URL` in the frontend's environment, switch on "Publish the list o
 
 Deleting the plugin from a network removes each site's data in one request, which can be too much for a very large network. Run `wp performant-headless cleanup --network` first: it does for each site what uninstall does (a site with "Keep data" keeps its tables), 100 sites at a time. Until you delete the plugin or activate it again, the plugin does nothing on the network and its screen shows one line saying the data was removed.
 
+= Can I set the switches in wp-config.php? =
+
+Yes. Define `PERFHEADLESS_PREVIEW_ON`, `PERFHEADLESS_REFRESH_ON`, `PERFHEADLESS_REDIRECTS_ON` or `PERFHEADLESS_PUBLIC_REDIRECT_ON` as `true` or `false` (a real boolean, not `'yes'` or `1`). A constant owns its switch: the screen shows it on or off, disabled, and saving never changes the saved value. The site must still be connected on the screen: the address and the secret have no constant, and a constant never connects the site.
+
 = Which Next.js version do the example files use? =
 
 The example files for the App Router (the revalidate route and its signature check, in the plugin's source repository under `examples/next-app-router/`) are written for Next.js 16 (their `package.json` pins `^16.0.0`), which has the two-argument `revalidateTag()`.

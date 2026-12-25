@@ -196,6 +196,20 @@ final class Rest extends RestBase {
 	public function save( WP_REST_Request $request ) {
 		$input = array_intersect_key( $request->get_params(), array_flip( array_merge( self::SWITCHES, array( 'frontend_url', 'secret', 'revalidate_route', 'preview_route' ) ) ) );
 
+		foreach ( array_keys( SwitchConstants::owned() ) as $key ) {
+			if ( array_key_exists( $key, $input ) ) {
+				/* translators: %s: the constant's name. */
+				$error = $this->error( 'switch_constant', sprintf( __( '%s is set in wp-config.php, so this switch can\'t be changed here.', 'performant-headless-toolkit' ), SwitchConstants::name( $key ) ), 400 );
+				$error->add_data(
+					array(
+						'status' => 400,
+						'field'  => $key,
+					)
+				);
+				return $error;
+			}
+		}
+
 		if ( ! $this->connection->is_connected() && $this->wants_switch_on( $input ) && ( empty( $input['frontend_url'] ) || empty( $input['secret'] ) ) ) {
 			return $this->error( 'not_connected', __( 'Save the frontend address and the secret before switching a feature on.', 'performant-headless-toolkit' ), 400 );
 		}

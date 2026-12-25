@@ -10,6 +10,7 @@ namespace Performant\HeadlessToolkit\Changes;
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Redirects\Store;
 use Performant\HeadlessToolkit\Secret;
+use Performant\HeadlessToolkit\SwitchConstants;
 use WP_Post;
 use WP_Term;
 
@@ -283,6 +284,9 @@ final class Watcher {
 		if ( $moves ) {
 			$this->recorded = count( $this->path_changes );
 			( new Store() )->record_moves( $moves );
+		}
+		if ( $events && false === SwitchConstants::owner( 'refresh_on' ) ) {
+			( new Outbox() )->cancel_unsent(); // A constant turned refresh off: what waits is cancelled (F11).
 		}
 		if ( $changes && $this->connection()->is_active( 'refresh' ) ) {
 			$this->written += (int) ( new Outbox() )->write( $changes );
