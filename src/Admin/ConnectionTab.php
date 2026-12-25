@@ -138,7 +138,7 @@ final class ConnectionTab {
 			$text = null !== $when ? sprintf( __( 'A secret is saved (set %s). Leave this empty to keep it.', 'performant-headless-toolkit' ), wp_date( (string) $format, (int) $when ) ) : __( 'A secret is saved. Leave this empty to keep it.', 'performant-headless-toolkit' );
 			echo '<p class="description">' . esc_html( $text ) . '</p>';
 		}
-		echo '<p class="description">' . esc_html__( 'Generate one, or run `openssl rand -hex 32`, and put the same value in the frontend\'s environment as PERFORMANT_HEADLESS_SECRET.', 'performant-headless-toolkit' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'Generate one, or run openssl rand -hex 32, and put the same value in the frontend\'s environment as PERFORMANT_HEADLESS_SECRET.', 'performant-headless-toolkit' ) . '</p>';
 		echo '</td></tr>';
 	}
 

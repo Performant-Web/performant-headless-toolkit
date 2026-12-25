@@ -115,11 +115,11 @@ final class ActivityTab {
 		echo '<div class="perfheadless-actions">';
 		$screen->render_button( 'perfheadless_refresh_all', __( 'Refresh everything', 'performant-headless-toolkit' ), 'secondary' );
 		$screen->render_button( 'perfheadless_retry_all', __( 'Retry all', 'performant-headless-toolkit' ), 'secondary' );
-		echo '<form method="post" action="' . esc_url( Screen::activity_url( '' ) ) . '" style="display:inline-block">';
+		echo '<form method="post" action="' . esc_url( Screen::activity_url( '' ) ) . '" style="display:inline-block;max-inline-size:100%">';
 		wp_nonce_field( 'perfheadless_refresh_path' );
 		echo '<input type="hidden" name="perfheadless_action" value="perfheadless_refresh_path" />';
 		echo '<label for="perfheadless-path" class="screen-reader-text">' . esc_html__( 'Path', 'performant-headless-toolkit' ) . '</label>';
-		echo '<input type="text" id="perfheadless-path" name="path" class="regular-text" placeholder="/hello/" value="' . esc_attr( $typed ) . '" /> ';
+		echo '<input type="text" id="perfheadless-path" name="path" class="regular-text" style="max-inline-size:100%" placeholder="/hello/" value="' . esc_attr( $typed ) . '" /> ';
 		submit_button( __( 'Refresh a path', 'performant-headless-toolkit' ), 'secondary', 'submit', false );
 		echo '</form></div>';
 	}
@@ -217,15 +217,54 @@ final class ActivityTab {
 	 */
 	private function render_rows( array $rows, bool $active ): void {
 		$titles = $this->titles( $rows );
+		$heads  = array(
+			'when'   => __( 'When', 'performant-headless-toolkit' ),
+			'what'   => __( 'What', 'performant-headless-toolkit' ),
+			'paths'  => __( 'Paths', 'performant-headless-toolkit' ),
+			'tags'   => __( 'Tags', 'performant-headless-toolkit' ),
+			'state'  => __( 'State', 'performant-headless-toolkit' ),
+			'answer' => __( 'Answer', 'performant-headless-toolkit' ),
+		);
+		if ( $active ) {
+			$heads['actions'] = __( 'Actions', 'performant-headless-toolkit' );
+		}
 		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
-		foreach ( array( __( 'When', 'performant-headless-toolkit' ), __( 'What', 'performant-headless-toolkit' ), __( 'Paths', 'performant-headless-toolkit' ), __( 'Tags', 'performant-headless-toolkit' ), __( 'State', 'performant-headless-toolkit' ), __( 'Answer', 'performant-headless-toolkit' ), ...( $active ? array( __( 'Actions', 'performant-headless-toolkit' ) ) : array() ) ) as $head ) {
-			echo '<th scope="col">' . esc_html( $head ) . '</th>';
+		foreach ( $heads as $key => $head ) {
+			echo '<th scope="col" class="column-' . esc_attr( $key ) . '">' . esc_html( $head ) . '</th>';
 		}
 		echo '</tr></thead><tbody>';
 		foreach ( $rows as $row ) {
-			echo '<tr><td>' . esc_html( $this->time( (string) $row['created'] ) ) . '</td><td>' . $this->what( $row, $titles ) . '</td><td>' . $this->list_cell( (array) $row['paths'] ) . '</td><td>' . $this->list_cell( (array) $row['tags'] ) . '</td><td>' . esc_html( $this->state_text( $row ) ) . '</td><td>' . esc_html( $this->answer( $row ) ) . '</td>' . ( $active ? '<td>' . $this->retry_form( $row ) . '</td>' : '' ) . '</tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- the cells are escaped where they are built.
+			$cells = array(
+				'when'    => esc_html( $this->time( (string) $row['created'] ) ),
+				'what'    => $this->what( $row, $titles ),
+				'paths'   => $this->list_cell( (array) $row['paths'] ),
+				'tags'    => $this->list_cell( (array) $row['tags'] ),
+				'state'   => esc_html( $this->state_text( $row ) ),
+				'answer'  => esc_html( $this->answer( $row ) ),
+				'actions' => $active ? $this->retry_form( $row ) : '',
+			);
+			echo '<tr>' . $this->cells( $heads, $cells ) . '</tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- the cells are escaped where they are built.
 		}
 		echo '</tbody></table>';
+	}
+
+	/**
+	 * One row's cells, as WordPress's responsive list table wants them: the first is the primary cell with the toggle, and every other cell names its column for narrow screens.
+	 *
+	 * @param array<string, string> $heads The headings, keyed like the cells.
+	 * @param array<string, string> $cells The cells' escaped HTML, keyed the same.
+	 */
+	private function cells( array $heads, array $cells ): string {
+		$html  = '';
+		$first = true;
+		foreach ( $heads as $key => $head ) {
+			$html .= $first
+				? '<td class="column-' . $key . ' column-primary">' . $cells[ $key ] . '<button type="button" class="toggle-row"><span class="screen-reader-text">' . esc_html__( 'Show more details', 'performant-headless-toolkit' ) . '</span></button></td>'
+				: '<td class="column-' . $key . '" data-colname="' . esc_attr( $head ) . '">' . $cells[ $key ] . '</td>';
+			$first = false;
+		}
+
+		return $html;
 	}
 
 	/**
