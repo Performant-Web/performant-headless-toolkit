@@ -210,8 +210,12 @@ final class RedirectsTab {
 			'actions'     => __( 'Actions', 'performant-headless-toolkit' ),
 		);
 		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
+		$first = true;
 		foreach ( $heads as $key => $head ) {
-			echo '<th scope="col" class="column-' . esc_attr( $key ) . '">' . esc_html( $head ) . '</th>';
+			// The primary heading keeps its label on a phone, as its body cell does.
+			$class = 'column-' . $key . ( $first ? ' column-primary' : '' );
+			echo '<th scope="col" class="' . esc_attr( $class ) . '">' . esc_html( $head ) . '</th>';
+			$first = false;
 		}
 		echo '</tr></thead><tbody>';
 		foreach ( $rows as $row ) {
