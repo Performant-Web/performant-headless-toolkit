@@ -40,18 +40,14 @@ test.describe( 'Permissions (F6)', () => {
 			const context = await browser.newContext( { baseURL, storageState: { cookies: [], origins: [] } } );
 			const page = await context.newPage();
 			await submitLoginForm( page, 'e2e_perm_sub', 'e2e-sub-pass-123' );
-			await page.goto( '/wp-admin/profile.php' );
-			const nonce = await page.evaluate( async () => {
-				const w = window as unknown as { wpApiSettings?: { nonce: string } };
-				return w.wpApiSettings?.nonce ?? '';
-			} );
-			const headers = nonce ? { 'X-WP-Nonce': nonce } : undefined;
+			// The subscriber's own REST nonce, so the 403 is the capability check and not a missing nonce.
+			const nonceResponse = await context.request.get( '/wp-admin/admin-ajax.php?action=rest-nonce' );
+			const nonce = ( await nonceResponse.text() ).trim();
+			expect( nonce, "the subscriber's REST nonce was obtained" ).not.toBe( '' );
+			expect( nonce ).not.toBe( '0' );
 			for ( const [ method, path ] of ADMIN_ROUTES ) {
-				const response = await context.request.fetch( rest( path ), { method, headers, data: { keep_data: true } } );
-				expect( [ 401, 403 ], `${ method } ${ path }` ).toContain( response.status() );
-				if ( nonce ) {
-					expect( response.status(), `${ method } ${ path } with the subscriber's own nonce` ).toBe( 403 );
-				}
+				const response = await context.request.fetch( rest( path ), { method, headers: { 'X-WP-Nonce': nonce }, data: { keep_data: true } } );
+				expect( response.status(), `${ method } ${ path } with the subscriber's own nonce` ).toBe( 403 );
 			}
 			for ( const tab of TABS ) {
 				const response = await context.request.get( `/wp-admin/tools.php?page=performant-headless-toolkit&tab=${ tab }` );
