@@ -46,6 +46,7 @@ final class Lifecycle {
 		'perfheadless_redirect_map',
 		'perfheadless_redirect_version',
 		'perfheadless_keep_data',
+		'perfheadless_path_rules',
 		Jobs::OPTION,
 	);
 

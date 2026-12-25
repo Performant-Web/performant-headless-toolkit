@@ -8,12 +8,14 @@
 namespace Performant\HeadlessToolkit\Tests\Changes;
 
 use Performant\HeadlessToolkit\Changes\Resolver;
+use Performant\HeadlessToolkit\Changes\Rules;
 use Performant\HeadlessToolkit\Changes\Watcher;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use WP_UnitTestCase;
 
+// phpcs:disable WordPress.Arrays.ArrayDeclarationSpacing -- short test arrays.
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- the changes table.
 
 /**
@@ -355,5 +357,53 @@ class WatcherTest extends WP_UnitTestCase {
 			)
 		);
 		$this->assertSame( array(), $seen );
+	}
+
+	public function test_a_rule_is_used_only_with_refresh_on() {
+		Rules::save( array( 'post' => array( 'paths' => array( '/blog/{slug}/' ) ) ) );
+		$this->connect( false );
+		self::factory()->post->create( array( 'post_name' => 'hello' ) );
+		$this->assertSame( array(), $this->flush() );
+
+		$this->connect( true );
+		$this->clear();
+		self::factory()->post->create( array( 'post_name' => 'second' ) );
+		$rows = $this->flush();
+		$this->assertContains( '/blog/second/', $this->paths( $rows[0] ) );
+	}
+
+	public function test_a_rule_saved_later_leaves_a_queued_row_alone() {
+		self::factory()->post->create( array( 'post_name' => 'hello' ) );
+		$before = $this->flush();
+		Rules::save( array( 'post' => array( 'paths' => array( '/blog/{slug}/' ) ) ) );
+		$after = $this->rows();
+		$this->assertSame( $this->paths( $before[0] ), $this->paths( $after[0] ) );
+		$this->assertNotContains( '/blog/hello/', $this->paths( $after[0] ) );
+	}
+
+	public function test_a_rule_costs_at_most_one_query_of_ours() {
+		$count = function ( string $slug ): int {
+			$ours   = array();
+			$filter = static function ( $sql ) use ( &$ours ) {
+				if ( str_contains( (string) $sql, 'perfheadless_' ) ) {
+					$ours[] = $sql;
+				}
+				return $sql;
+			};
+			add_filter( 'query', $filter );
+			self::factory()->post->create( array( 'post_name' => $slug ) );
+			$this->watcher->flush();
+			remove_filter( 'query', $filter );
+			return count( $ours );
+		};
+		$this->published( 'warm' );
+		wp_cache_flush();
+		$without = $count( 'plain' );
+		$this->clear();
+		wp_cache_flush();
+		Rules::save( array( 'post' => array( 'paths' => array( '/blog/{slug}/' ), 'tags' => array( 'slug-{slug}' ) ) ) );
+		wp_cache_flush();
+		$with = $count( 'ruled' );
+		$this->assertLessThanOrEqual( $without + 1, $with );
 	}
 }

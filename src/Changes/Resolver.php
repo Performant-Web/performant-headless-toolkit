@@ -183,13 +183,20 @@ final class Resolver {
 			$paths[] = self::term_path( $term );
 			$tags[]  = 'term-' . $term->term_id;
 		}
-		$lists = self::clean(
+		$lists  = self::clean(
 			array(
 				'paths' => $paths,
 				'tags'  => $tags,
 			)
 		);
-		$lists = apply_filters( 'perfheadless_change', $lists, $reason, $post );
+		$extras = Rules::extras( $post );
+		$lists  = self::clean(
+			array(
+				'paths' => array_merge( $lists['paths'], $extras['paths'] ),
+				'tags'  => array_merge( $lists['tags'], $extras['tags'] ),
+			)
+		);
+		$lists  = apply_filters( 'perfheadless_change', $lists, $reason, $post );
 		return self::finish( $lists );
 	}
 

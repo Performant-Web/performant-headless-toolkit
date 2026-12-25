@@ -198,6 +198,15 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $this->our_options() );
 	}
 
+	public function test_uninstall_with_keep_data_deletes_the_path_rules() {
+		update_option( 'perfheadless_path_rules', array( 'post' => array( 'paths' => array( '/x/' ) ) ), false );
+		update_option( Lifecycle::KEEP_DATA_OPTION, '1', false );
+
+		Lifecycle::uninstall();
+
+		$this->assertFalse( get_option( 'perfheadless_path_rules' ) );
+	}
+
 	/**
 	 * A new site gets its tables when it is created; deleting it drops them.
 	 *

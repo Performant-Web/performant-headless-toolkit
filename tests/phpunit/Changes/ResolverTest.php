@@ -8,7 +8,10 @@
 namespace Performant\HeadlessToolkit\Tests\Changes;
 
 use Performant\HeadlessToolkit\Changes\Resolver;
+use Performant\HeadlessToolkit\Changes\Rules;
 use WP_UnitTestCase;
+
+// phpcs:disable WordPress.Arrays.ArrayDeclarationSpacing -- short test arrays.
 
 /**
  * Covers tracked types, paths and tags, and the hand-made checks.
@@ -224,5 +227,47 @@ class ResolverTest extends WP_UnitTestCase {
 			$this->assertSame( rtrim( $code, '2345' ), $error->get_error_code() );
 		}
 		$this->assertSame( 'tags', Resolver::manual( array(), array( 'a b' ), false )->get_error_data()['field'] );
+	}
+
+	public function test_rules_add_paths_and_tags_after_the_sensible_ones() {
+		Rules::save( array( 'post' => array( 'paths' => array( '/blog/{slug}/' ), 'tags' => array( 'slug-{slug}' ) ) ) );
+		$cat  = $this->news();
+		$post = $this->post_in( array( $cat ) );
+		$res  = Resolver::for_post( $post, 'updated', array( '/hello/' ) );
+		$this->assertSame( array( '/hello/', '/', '/category/news/', '/blog/hello/' ), $res['paths'] );
+		$this->assertSame( array( 'post-' . $post->ID, 'type-post', 'term-' . $cat, 'slug-hello' ), $res['tags'] );
+
+		$page = $this->page( 'about' );
+		$res  = Resolver::for_post( $page, 'updated', array( '/about/' ) );
+		$this->assertSame( array( '/about/', '/' ), $res['paths'] );
+	}
+
+	public function test_the_cut_falls_on_the_extras_first() {
+		$patterns = array_map( fn( $i ) => "/x$i/{id}/", range( 1, 10 ) );
+		Rules::save( array( 'post' => array( 'paths' => $patterns ) ) );
+		$post = $this->post_in( array(), 'hello' );
+		$res  = Resolver::for_post( $post, 'updated', array( '/hello/', '/a/', '/b/' ) );
+		$this->assertSame( array( '/hello/', '/a/', '/b/', '/' ), array_slice( $res['paths'], 0, 4 ) );
+		$this->assertCount( 14, $res['paths'] );
+
+		$many = self::factory()->category->create_many( 30 );
+		$post = $this->post_in( $many, 'many' );
+		$res  = Resolver::for_post( $post, 'updated', array( '/many/' ) );
+		$this->assertCount( 25, $res['paths'] );
+		$this->assertSame( '/many/', $res['paths'][0] );
+		$this->assertSame( 'term-' . min( $many ), $res['tags'][2] );
+	}
+
+	public function test_a_rule_for_a_type_not_tracked_now_adds_nothing() {
+		register_post_type( 'book', array( 'public' => true ) );
+		Resolver::flush();
+		Rules::save( array( 'book' => array( 'paths' => array( '/b/{id}/' ) ) ) );
+		$book = get_post( self::factory()->post->create( array( 'post_type' => 'book' ) ) );
+		$this->assertContains( '/b/' . $book->ID . '/', Resolver::for_post( $book, 'updated', array() )['paths'] );
+
+		add_filter( 'perfheadless_post_types', fn( $t ) => array_diff( $t, array( 'book' ) ) );
+		Resolver::flush();
+		$this->assertNotContains( '/b/' . $book->ID . '/', Resolver::for_post( $book, 'updated', array() )['paths'] );
+		unregister_post_type( 'book' );
 	}
 }
