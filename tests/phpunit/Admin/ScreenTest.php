@@ -23,21 +23,37 @@ class ScreenTest extends LabTestCase {
 
 	private const SECRET = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEF0123456789abcdefghijkl';
 
+	/**
+	 * Set once a case may have created the real plugin tables; tear_down() then drops them, even when the case failed half way.
+	 *
+	 * @var bool
+	 */
+	private bool $tables_may_exist = false;
+
 	public function set_up() {
 		parent::set_up();
+		// WordPress's test case adds these, which would make CREATE TABLE temporary; SHOW TABLES then cannot see the tables. The real tables are dropped in tear_down().
+		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
+		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 		delete_option( Secret::OPTION );
 		delete_option( Settings::OPTION );
 		delete_option( Settings::STATE_OPTION );
+		delete_option( Lifecycle::KEEP_DATA_OPTION );
 		update_option( 'permalink_structure', '/%postname%/' );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 	}
 
 	public function tear_down() {
 		$_POST = array();
+		if ( $this->tables_may_exist ) {
+			$this->drop_tables();
+		}
 		parent::tear_down();
 	}
 
 	private function post( array $fields, bool $nonce = true ): Screen {
+		$this->tables_may_exist = true;
+
 		$action = $fields['perfheadless_action'];
 		$_POST  = $fields;
 		if ( $nonce ) {
@@ -187,6 +203,7 @@ class ScreenTest extends LabTestCase {
 
 	private function seed_rows( int $n, string $state = 'sent', array $extra = array() ): array {
 		global $wpdb;
+		$this->tables_may_exist = true;
 		Lifecycle::ensure();
 		$ids = array();
 		for ( $i = 0; $i < $n; $i++ ) {
@@ -210,15 +227,27 @@ class ScreenTest extends LabTestCase {
 		return $ids;
 	}
 
+	/**
+	 * Empty the plugin tables now, for a clean start in the middle of a case.
+	 */
 	private function drop_rows(): void {
+		$this->tables_may_exist = true;
+		$this->drop_tables();
+	}
+
+	/**
+	 * Remove the real plugin tables and the version option. Runs from tear_down() too, so a failing case leaves nothing behind.
+	 */
+	private function drop_tables(): void {
 		global $wpdb;
-		// Real tables, not the suite's temporary ones: Lifecycle::ensure() checks SHOW TABLES.
+		// Delete the option first: the DROP TABLE statements below commit the test's transaction, so a later ROLLBACK cannot undo the delete.
+		delete_option( Lifecycle::VERSION_OPTION );
+		// The query filters turn DROP TABLE into DROP TEMPORARY TABLE; they must go before the real tables are dropped. Real tables, not the suite's temporary ones: Lifecycle::ensure() checks SHOW TABLES.
 		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
 		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 		foreach ( Lifecycle::TABLES as $name ) {
 			$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . $name ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL
 		}
-		delete_option( Lifecycle::VERSION_OPTION );
 	}
 
 	private function connect( bool $refresh = true ): void {
@@ -239,6 +268,7 @@ class ScreenTest extends LabTestCase {
 	}
 
 	public function test_the_secret_hint_is_plain_text(): void {
+		$this->tables_may_exist = true;
 		Lifecycle::ensure();
 		$_GET = array( 'tab' => 'connection' );
 		$html = $this->html( new Screen() );
@@ -258,7 +288,6 @@ class ScreenTest extends LabTestCase {
 		$this->assertSame( 50, substr_count( $html, '<tr><td class="column-when column-primary"' ) );
 		$this->assertStringContainsString( 'Hello there', $html );
 		$this->assertStringContainsString( 'paged=2', $html );
-		$this->drop_rows();
 	}
 
 	public function test_activity_cells_are_labelled_for_narrow_screens(): void {
@@ -266,14 +295,12 @@ class ScreenTest extends LabTestCase {
 		$this->connect();
 		$this->seed_rows( 2 );
 		$this->assert_list_table_labels( $this->activity(), 2 );
-		$this->drop_rows();
 	}
 
 	public function test_the_path_field_fits_the_screen(): void {
 		$this->drop_rows();
 		$this->connect();
 		$this->assertMatchesRegularExpression( '/<input type="text" id="perfheadless-path"[^>]*style="max-inline-size:100%"/', $this->activity() );
-		$this->drop_rows();
 	}
 
 	public function test_a_deleted_post_shows_its_id(): void {
@@ -281,7 +308,6 @@ class ScreenTest extends LabTestCase {
 		$this->connect();
 		$this->seed_rows( 1 );
 		$this->assertStringContainsString( '(deleted) #900000', $this->activity() );
-		$this->drop_rows();
 	}
 
 	public function test_a_trashed_post_shows_its_title(): void {
@@ -298,7 +324,6 @@ class ScreenTest extends LabTestCase {
 
 		$this->assertStringContainsString( 'Trashed title', $html );
 		$this->assertStringNotContainsString( '(deleted)', $html );
-		$this->drop_rows();
 	}
 
 	public function test_a_post_of_a_type_excluded_from_search_shows_its_title(): void {
@@ -324,7 +349,6 @@ class ScreenTest extends LabTestCase {
 
 			$this->assertStringContainsString( 'Hidden type title', $html );
 			$this->assertStringNotContainsString( '(deleted)', $html );
-			$this->drop_rows();
 		} finally {
 			unregister_post_type( $type );
 		}
@@ -344,7 +368,6 @@ class ScreenTest extends LabTestCase {
 		$this->assertStringContainsString( 'No changes sent yet. Publish or update a page and it appears here.', $this->activity() );
 		$this->seed_rows( 1 );
 		$this->assertStringContainsString( 'No changes in this state.', $this->activity( 'failed' ) );
-		$this->drop_rows();
 	}
 
 	public function test_it_opens_on_activity_when_connected_and_on_connection_otherwise(): void {
@@ -354,7 +377,6 @@ class ScreenTest extends LabTestCase {
 		$html = $this->html( new Screen() );
 		$this->assertStringContainsString( 'subsubsub', $html );
 		$this->assertStringNotContainsString( 'Frontend address', $html );
-		$this->drop_rows();
 	}
 
 	public function test_the_tab_makes_eight_queries_or_fewer(): void {
@@ -372,7 +394,6 @@ class ScreenTest extends LabTestCase {
 		$used = $wpdb->num_queries - $before;
 		$_GET = array();
 		$this->assertLessThanOrEqual( 8, $used );
-		$this->drop_rows();
 	}
 
 	public function test_a_cleaned_network_shows_one_line_and_no_tabs(): void {
