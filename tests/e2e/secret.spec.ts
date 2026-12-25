@@ -17,7 +17,7 @@ test.describe( 'The secret is never output or sent (Must never 3)', () => {
 		await requestUtils.rest( {
 			method: 'POST',
 			path: '/performant-headless/v1/connection',
-			data: { frontend_url: `${ baseURL }/lab-frontend`, secret: SECRET, refresh_on: true, preview_on: true },
+			data: { frontend_url: `${ baseURL }/lab-frontend`, secret: SECRET, refresh_on: true, preview_on: true, redirects_on: true },
 		} );
 	} );
 
@@ -28,9 +28,10 @@ test.describe( 'The secret is never output or sent (Must never 3)', () => {
 
 	test( 'appears in no page, REST response, diagnostics block, CLI output or request', async ( { admin, page, requestUtils } ) => {
 		const seen: string[] = [];
-		page.on( 'response', async ( response ) => {
-			if ( /wp-json\/|rest_route=/.test( response.url() ) ) {
-				seen.push( await response.text().catch( () => '' ) );
+		const reading: Promise< void >[] = [];
+		page.on( 'response', ( response ) => {
+			if ( [ 'document', 'xhr', 'fetch' ].includes( response.request().resourceType() ) ) {
+				reading.push( response.text().then( ( text ) => void seen.push( text ), () => void seen.push( '' ) ) );
 			}
 		} );
 
@@ -39,12 +40,20 @@ test.describe( 'The secret is never output or sent (Must never 3)', () => {
 			expect( await page.content(), `the ${ tab } tab` ).not.toContain( SECRET );
 			expect( await page.locator( '#perfheadless-diagnostics' ).inputValue(), `diagnostics on ${ tab }` ).not.toContain( SECRET );
 		}
-		await page.getByRole( 'button', { name: 'Test connection' } ).click().catch( () => undefined );
+		await admin.visitAdminPage( 'tools.php?page=performant-headless-toolkit&tab=connection' );
+		const testButton = page.getByRole( 'button', { name: 'Test connection' } );
+		await expect( testButton ).toBeVisible();
+		await testButton.click();
+		await expect( page.getByText( 'The frontend accepted a signed test call.' ) ).toBeVisible();
+		expect( await page.content(), 'the page after the test' ).not.toContain( SECRET );
 
 		const status = await requestUtils.rest( { path: '/performant-headless/v1/status' } );
 		seen.push( JSON.stringify( status ) );
-		seen.push( JSON.stringify( await requestUtils.rest( { path: '/performant-headless/v1/changes' } ).catch( () => '' ) ) );
-		seen.push( JSON.stringify( await requestUtils.rest( { path: '/performant-headless/v1/redirects' } ).catch( () => '' ) ) );
+		// Saving answers with the settings: the response that must not carry the secret back.
+		seen.push( JSON.stringify( await requestUtils.rest( { method: 'POST', path: '/performant-headless/v1/connection', data: { refresh_on: true } } ) ) );
+		seen.push( JSON.stringify( await requestUtils.rest( { path: '/performant-headless/v1/redirects' } ) ) );
+		await Promise.all( reading );
+		expect( reading.length, "the page's own responses were read" ).toBeGreaterThan( 0 );
 		expect( seen.join( '\n' ), 'REST responses' ).not.toContain( SECRET );
 
 		const cli = [ 'status', 'test', 'list', 'redirects list' ].map( ( c ) => testsCli( `wp performant-headless ${ c } 2>&1 || true` ) ).join( '\n' );
