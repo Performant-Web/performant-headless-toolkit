@@ -238,6 +238,15 @@ class ScreenTest extends LabTestCase {
 		return $html;
 	}
 
+	public function test_the_secret_hint_is_plain_text(): void {
+		Lifecycle::ensure();
+		$_GET = array( 'tab' => 'connection' );
+		$html = $this->html( new Screen() );
+		$_GET = array();
+		$this->assertStringContainsString( 'Generate one, or run openssl rand -hex 32, and put', $html );
+		$this->assertStringNotContainsString( '`openssl', $html ); // The frontend code examples on this page use backticks too.
+	}
+
 	public function test_activity_renders_fifty_rows_and_page_links_and_titles(): void {
 		$this->drop_rows();
 		$this->connect();
@@ -246,9 +255,24 @@ class ScreenTest extends LabTestCase {
 		$this->seed_rows( 1, 'sent', array( 'object_id' => $post ) );
 		$html = $this->activity();
 
-		$this->assertSame( 50, substr_count( $html, '<tr><td>' ) );
+		$this->assertSame( 50, substr_count( $html, '<tr><td class="column-when column-primary"' ) );
 		$this->assertStringContainsString( 'Hello there', $html );
 		$this->assertStringContainsString( 'paged=2', $html );
+		$this->drop_rows();
+	}
+
+	public function test_activity_cells_are_labelled_for_narrow_screens(): void {
+		$this->drop_rows();
+		$this->connect();
+		$this->seed_rows( 2 );
+		$this->assert_list_table_labels( $this->activity(), 2 );
+		$this->drop_rows();
+	}
+
+	public function test_the_path_field_fits_the_screen(): void {
+		$this->drop_rows();
+		$this->connect();
+		$this->assertMatchesRegularExpression( '/<input type="text" id="perfheadless-path"[^>]*style="max-inline-size:100%"/', $this->activity() );
 		$this->drop_rows();
 	}
 

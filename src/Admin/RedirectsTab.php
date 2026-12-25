@@ -201,20 +201,53 @@ final class RedirectsTab {
 	 * @param string                           $url  The tab's address with the search and page, where Delete posts.
 	 */
 	private function render_rows( array $rows, string $url ): void {
+		$heads = array(
+			'source'      => __( 'Source', 'performant-headless-toolkit' ),
+			'destination' => __( 'Destination', 'performant-headless-toolkit' ),
+			'kind'        => __( 'Kind', 'performant-headless-toolkit' ),
+			'origin'      => __( 'Origin', 'performant-headless-toolkit' ),
+			'added'       => __( 'Added', 'performant-headless-toolkit' ),
+			'actions'     => __( 'Actions', 'performant-headless-toolkit' ),
+		);
 		echo '<table class="wp-list-table widefat fixed striped"><thead><tr>';
-		foreach ( array( __( 'Source', 'performant-headless-toolkit' ), __( 'Destination', 'performant-headless-toolkit' ), __( 'Kind', 'performant-headless-toolkit' ), __( 'Origin', 'performant-headless-toolkit' ), __( 'Added', 'performant-headless-toolkit' ), __( 'Actions', 'performant-headless-toolkit' ) ) as $head ) {
-			echo '<th scope="col">' . esc_html( $head ) . '</th>';
+		foreach ( $heads as $key => $head ) {
+			echo '<th scope="col" class="column-' . esc_attr( $key ) . '">' . esc_html( $head ) . '</th>';
 		}
 		echo '</tr></thead><tbody>';
 		foreach ( $rows as $row ) {
 			$kind   = (int) $row['permanent'] ? __( 'Permanent', 'performant-headless-toolkit' ) : __( 'Temporary', 'performant-headless-toolkit' );
 			$origin = 'auto' === $row['origin'] ? __( 'Automatic', 'performant-headless-toolkit' ) : __( 'By hand', 'performant-headless-toolkit' );
 			$added  = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $row['created'] . ' UTC' ) );
-			echo '<tr><td>' . esc_html( (string) $row['source'] ) . '</td><td>' . esc_html( (string) $row['destination'] ) . '</td><td>' . esc_html( $kind ) . '</td><td>' . esc_html( $origin ) . '</td><td>' . esc_html( (string) $added ) . '</td><td>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
-			$this->render_delete( (int) $row['id'], $url );
-			echo '</td></tr>';
+			$cells  = array(
+				'source'      => esc_html( (string) $row['source'] ),
+				'destination' => esc_html( (string) $row['destination'] ),
+				'kind'        => esc_html( $kind ),
+				'origin'      => esc_html( $origin ),
+				'added'       => esc_html( (string) $added ),
+				'actions'     => $this->delete_form( (int) $row['id'], $url ),
+			);
+			echo '<tr>' . $this->cells( $heads, $cells ) . '</tr>'; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped where built.
 		}
 		echo '</tbody></table>';
+	}
+
+	/**
+	 * One row's cells, as WordPress's responsive list table wants them: the first is the primary cell with the toggle, and every other cell names its column for narrow screens.
+	 *
+	 * @param array<string, string> $heads The headings, keyed like the cells.
+	 * @param array<string, string> $cells The cells' escaped HTML, keyed the same.
+	 */
+	private function cells( array $heads, array $cells ): string {
+		$html  = '';
+		$first = true;
+		foreach ( $heads as $key => $head ) {
+			$html .= $first
+				? '<td class="column-' . $key . ' column-primary">' . $cells[ $key ] . '<button type="button" class="toggle-row"><span class="screen-reader-text">' . esc_html__( 'Show more details', 'performant-headless-toolkit' ) . '</span></button></td>'
+				: '<td class="column-' . $key . '" data-colname="' . esc_attr( $head ) . '">' . $cells[ $key ] . '</td>';
+			$first = false;
+		}
+
+		return $html;
 	}
 
 	/**
@@ -223,11 +256,14 @@ final class RedirectsTab {
 	 * @param int    $id  Row id.
 	 * @param string $url Where to post.
 	 */
-	private function render_delete( int $id, string $url ): void {
+	private function delete_form( int $id, string $url ): string {
+		ob_start();
 		echo '<form method="post" action="' . esc_url( $url ) . '">';
 		echo '<input type="hidden" name="_wpnonce" value="' . esc_attr( wp_create_nonce( 'perfheadless_redirect_delete' ) ) . '" />'; // No id: fifty rows would repeat it.
 		echo '<input type="hidden" name="perfheadless_action" value="perfheadless_redirect_delete" /><input type="hidden" name="id" value="' . (int) $id . '" />';
 		submit_button( __( 'Delete', 'performant-headless-toolkit' ), 'link-delete small', '', false );
 		echo '</form>';
+
+		return (string) ob_get_clean();
 	}
 }

@@ -136,7 +136,8 @@ class LargeFixtureTest extends LabTestCase {
 			foreach ( array( 1, 100 ) as $page ) {
 				list( $html, $ms, $queries ) = $this->tab( $tab, array( 'paged' => $page ) );
 				$this->assertLessThanOrEqual( 8, $queries, "{$tab} page {$page}:\n" . implode( "\n", $this->ours ) );
-				$this->assertSame( 50, substr_count( $html, '<tr><td>' ), "{$tab} page {$page} shows 50 rows." );
+				$primary = 'activity' === $tab ? 'when' : 'source';
+				$this->assertSame( 50, substr_count( $html, '<tr><td class="column-' . $primary . ' column-primary"' ), "{$tab} page {$page} shows 50 rows." );
 				$this->judge( "{$tab} tab page {$page}", $ms, 300 );
 			}
 		}
@@ -145,9 +146,9 @@ class LargeFixtureTest extends LabTestCase {
 	public function test_pages_run_from_the_newest_id_down(): void {
 		$this->seed();
 		list( $html ) = $this->tab( 'redirects', array( 'paged' => 1 ) );
-		$this->assertStringContainsString( '<td>/old-5000</td>', $html );
+		$this->assertStringContainsString( '>/old-5000<', $html );
 		list( $html ) = $this->tab( 'redirects', array( 'paged' => 100 ) );
-		$this->assertStringContainsString( '<td>/old-1</td>', $html );
+		$this->assertStringContainsString( '>/old-1<', $html );
 		list( $html ) = $this->tab( 'activity', array( 'paged' => 100 ) );
 		$this->assertStringContainsString( '/large-1/', $html );
 		$this->assertStringNotContainsString( '/large-51/', $html );

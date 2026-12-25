@@ -111,7 +111,8 @@ class RedirectsTabTest extends LabTestCase {
 	public function test_adding_by_hand_shows_the_row(): void {
 		$html = $this->html( $this->add( '/old-page/', '/new-page/', true ) );
 		$this->assertStringContainsString( 'Redirect added.', $html );
-		$this->assertStringContainsString( '<td>/old-page</td><td>/new-page/</td><td>Temporary</td><td>By hand</td>', $html );
+		$this->assertMatchesRegularExpression( '#>/old-page<button.*data-colname="Destination">/new-page/</td>.*data-colname="Kind">Temporary</td>.*data-colname="Origin">By hand</td>#s', $html );
+		$this->assert_list_table_labels( $html, 1 );
 	}
 
 	public function test_adding_twice_marks_from_and_keeps_the_typed_values(): void {
@@ -132,18 +133,18 @@ class RedirectsTabTest extends LabTestCase {
 		$this->seed( 60 );
 		$one = $this->html();
 		$this->assertSame( 50, substr_count( $one, 'perfheadless_redirect_delete" />' ) );
-		$this->assertLessThan( strpos( $one, '<td>/r59</td>' ), strpos( $one, '<td>/r60</td>' ) );
-		$this->assertStringNotContainsString( '<td>/r10</td>', $one );
+		$this->assertLessThan( strpos( $one, '>/r59<' ), strpos( $one, '>/r60<' ) );
+		$this->assertStringNotContainsString( '>/r10<', $one );
 		$two = $this->html( null, array( 'paged' => '2' ) );
 		$this->assertSame( 10, substr_count( $two, 'perfheadless_redirect_delete" />' ) );
-		$this->assertStringContainsString( '<td>/r10</td>', $two );
+		$this->assertStringContainsString( '>/r10<', $two );
 	}
 
 	public function test_search_filters_and_paging_keeps_it(): void {
 		$this->seed( 60, '/old' );
 		$this->seed( 2, '/new' );
 		$html = $this->html( null, array( 's' => 'old' ) );
-		$this->assertStringNotContainsString( '<td>/new1</td>', $html );
+		$this->assertStringNotContainsString( '>/new1<', $html );
 		$this->assertStringContainsString( 's=old', $html );
 		$this->assertStringContainsString( 'paged=2', $html );
 		$this->assertStringContainsString( 'No redirects match your search.', $this->html( null, array( 's' => 'nothing' ) ) );
