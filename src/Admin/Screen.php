@@ -23,7 +23,7 @@ final class Screen {
 
 	public const SLUG = 'performant-headless-toolkit';
 
-	private const ACTIONS = array( 'perfheadless_save', 'perfheadless_test', 'perfheadless_disconnect', Foot::ACTION, ...RedirectsTab::ACTIONS, ...ActivityTab::ACTIONS );
+	private const ACTIONS = array( 'perfheadless_save', 'perfheadless_test', 'perfheadless_disconnect', Foot::ACTION, ...RedirectsTab::ACTIONS, ...ActivityTab::ACTIONS, ...RulesTab::ACTIONS );
 
 	private const SWITCHES = array( 'preview_on', 'refresh_on', 'redirects_on', 'public_redirect_on' );
 
@@ -148,6 +148,8 @@ final class Screen {
 			$this->result = Foot::handle();
 		} elseif ( in_array( $action, RedirectsTab::ACTIONS, true ) ) {
 			$this->result = RedirectsTab::handle( $action ) + array( 'tab' => 'redirects' );
+		} elseif ( in_array( $action, RulesTab::ACTIONS, true ) ) {
+			$this->result = RulesTab::handle() + array( 'tab' => 'rules' );
 		} elseif ( in_array( $action, ActivityTab::ACTIONS, true ) ) {
 			$this->result = ( new ActivityTab( $this->connection, $this->secret ) )->handle( $action ) + array( 'tab' => 'activity' );
 		} else {
@@ -217,6 +219,7 @@ final class Screen {
 			'connection' => __( 'Connection', 'performant-headless-toolkit' ),
 			'activity'   => __( 'Activity', 'performant-headless-toolkit' ),
 			'redirects'  => __( 'Redirects', 'performant-headless-toolkit' ),
+			'rules'      => __( 'Paths and tags', 'performant-headless-toolkit' ),
 		) as $slug => $label ) {
 			echo '<a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG . '&tab=' . $slug ) ) . '" class="nav-tab' . ( $slug === $tab ? ' nav-tab-active" aria-current="page' : '' ) . '">' . esc_html( $label ) . '</a>';
 		}
@@ -225,6 +228,8 @@ final class Screen {
 			( new ActivityTab( $this->connection, $this->secret, $this->result ) )->render();
 		} elseif ( 'redirects' === $tab ) {
 			( new RedirectsTab( $this->connection, $this->result ) )->render();
+		} elseif ( 'rules' === $tab ) {
+			( new RulesTab( $this->connection, $this->result ) )->render();
 		} else {
 			$this->render_connection();
 		}
@@ -237,7 +242,7 @@ final class Screen {
 	 */
 	private function tab(): string {
 		$tab = $this->result['tab'] ?? ( isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only choice of tab.
-		if ( ! in_array( $tab, array( 'connection', 'activity', 'redirects' ), true ) ) {
+		if ( ! in_array( $tab, array( 'connection', 'activity', 'redirects', 'rules' ), true ) ) {
 			$tab = $this->connection->is_connected() && array() === $this->result ? 'activity' : 'connection';
 		}
 
