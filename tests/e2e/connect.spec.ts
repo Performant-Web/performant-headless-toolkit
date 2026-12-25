@@ -49,4 +49,26 @@ test.describe( 'Connection tab', () => {
 		await expect( page.getByText( 'Disconnected. The secret and the address were deleted.' ) ).toBeVisible();
 		await expect( page.locator( '[data-perfheadless-notice]' ) ).toContainText( 'Not connected yet' );
 	} );
+
+	test( 'a constant owns a switch: shown on, disabled, and a save keeps it', async ( { admin, page, baseURL } ) => {
+		const mu = 'wp-content/mu-plugins/perfheadless-switch-constant.php';
+		const src = 'wp-content/plugins/performant-headless-toolkit/tests/e2e/fixtures/switch-constant.php';
+		testsCli( `mkdir -p wp-content/mu-plugins && cp ${ src } ${ mu }` );
+		try {
+			await admin.visitAdminPage( SCREEN );
+			await page.getByLabel( 'Frontend address' ).fill( `${ baseURL }/lab-frontend` );
+			await page.getByLabel( 'Secret' ).fill( SECRET );
+			await page.locator( '#submit.button-primary' ).click();
+			await expect( page.getByText( 'A secret is saved' ) ).toBeVisible();
+
+			const box = page.locator( 'input[name="public_redirect_on"]' );
+			await expect( box ).toBeChecked();
+			await expect( box ).toBeDisabled();
+			await expect( page.getByText( 'Set in wp-config.php' ) ).toBeVisible();
+			await page.locator( '#submit.button-primary' ).click();
+			await expect( box ).toBeChecked();
+		} finally {
+			testsCli( `rm -f ${ mu }` );
+		}
+	} );
 } );

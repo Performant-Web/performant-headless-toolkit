@@ -10,6 +10,7 @@ namespace Performant\HeadlessToolkit\Admin;
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Secret;
+use Performant\HeadlessToolkit\SwitchConstants;
 use WP_Error;
 
 /**
@@ -46,6 +47,10 @@ final class ConnectionTab {
 	public function render_form( array $values ): void {
 		echo '<form method="post" action="' . esc_url( admin_url( 'tools.php?page=' . Screen::SLUG ) ) . '"><table class="form-table" role="presentation"><tbody>';
 		wp_nonce_field( 'perfheadless_save' );
+		foreach ( SwitchConstants::wrong() as $name ) {
+			/* translators: %s: a constant's name. */
+			echo '<div class="notice notice-warning inline"><p>' . esc_html( sprintf( __( '%s must be true or false; the saved switch is used', 'performant-headless-toolkit' ), $name ) ) . '</p></div>';
+		}
 		echo '<input type="hidden" name="perfheadless_action" value="perfheadless_save" />';
 
 		$this->row( 'frontend_url', __( 'Frontend address', 'performant-headless-toolkit' ), 'url', (string) ( $values['frontend_url'] ?? '' ), __( 'Where your frontend is hosted, like https://www.example.com', 'performant-headless-toolkit' ) );
@@ -149,14 +154,20 @@ final class ConnectionTab {
 	 * @param bool   $checked Whether it is on.
 	 */
 	private function switch_field( string $key, bool $checked ): void {
-		$labels = array(
+		$labels  = array(
 			'preview_on'         => __( 'Preview', 'performant-headless-toolkit' ),
 			'refresh_on'         => __( 'Refresh the frontend when content changes', 'performant-headless-toolkit' ),
 			'redirects_on'       => __( 'Publish the list of old and new addresses', 'performant-headless-toolkit' ),
 			'public_redirect_on' => __( 'Send visitors to the frontend', 'performant-headless-toolkit' ),
 		);
-		echo '<p><label><input type="checkbox" name="' . esc_attr( $key ) . '" value="1"' . checked( $checked, true, false ) . ' /> ' . esc_html( $labels[ $key ] ) . '</label><br />';
-		echo '<span class="description">' . esc_html( $this->switch_line( $key ) ) . '</span></p>';
+		$owner   = SwitchConstants::owner( $key );
+		$checked = $owner ?? $checked;
+		echo '<p><label><input type="checkbox" name="' . esc_attr( $key ) . '" value="1"' . checked( $checked, true, false ) . ( null !== $owner ? ' disabled' : '' ) . ' /> ' . esc_html( $labels[ $key ] ) . '</label><br />';
+		echo '<span class="description">' . esc_html( $this->switch_line( $key ) ) . '</span>';
+		if ( null !== $owner ) {
+			echo '<br /><span class="description">' . esc_html__( 'Set in wp-config.php', 'performant-headless-toolkit' ) . '</span>';
+		}
+		echo '</p>';
 	}
 
 	/**

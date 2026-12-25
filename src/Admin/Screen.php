@@ -7,11 +7,13 @@
 
 namespace Performant\HeadlessToolkit\Admin;
 
+use Performant\HeadlessToolkit\Changes\Outbox;
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\ConnectionCheck;
 use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
 use Performant\HeadlessToolkit\Status;
+use Performant\HeadlessToolkit\SwitchConstants;
 
 /**
  * One server-rendered screen. Every action is a form post with a nonce, handled on load of the screen and
@@ -125,6 +127,9 @@ final class Screen {
 			return;
 		}
 		Lifecycle::ensure();
+		if ( false === SwitchConstants::owner( 'refresh_on' ) ) {
+			( new Outbox() )->cancel_unsent(); // A constant turned refresh off: what waits is cancelled (F11).
+		}
 
 		$action = isset( $_POST['perfheadless_action'] ) ? sanitize_key( wp_unslash( $_POST['perfheadless_action'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified just below.
 		if ( ! in_array( $action, self::ACTIONS, true ) ) {
@@ -159,7 +164,7 @@ final class Screen {
 		foreach ( array( 'frontend_url', 'secret', 'revalidate_route', 'preview_route' ) as $key ) {
 			$input[ $key ] = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? trim( wp_unslash( $_POST[ $key ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- verified in load(); the Connection validates every value.
 		}
-		foreach ( self::SWITCHES as $key ) {
+		foreach ( array_diff( self::SWITCHES, array_keys( SwitchConstants::owned() ) ) as $key ) {
 			$input[ $key ] = isset( $_POST[ $key ] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		}
 

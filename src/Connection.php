@@ -92,7 +92,7 @@ final class Connection {
 			return false;
 		}
 
-		return (bool) Settings::get()[ $key ] && '' !== (string) get_option( 'permalink_structure' );
+		return SwitchConstants::effective_setting( $key ) && '' !== (string) get_option( 'permalink_structure' );
 	}
 
 	/**
@@ -162,6 +162,7 @@ final class Connection {
 	 */
 	public function save( array $input ) {
 		$saved = Settings::get();
+		$input = array_diff_key( $input, SwitchConstants::owned() ); // A constant owns its switch: a save never changes the stored value (F11).
 		$new   = array_merge( $saved, array_intersect_key( $input, $saved ) );
 		$route = (string) $new['revalidate_route'];
 
@@ -189,9 +190,10 @@ final class Connection {
 			$changes[ $key ] = filter_var( $new[ $key ], FILTER_VALIDATE_BOOLEAN );
 		}
 
-		$stored = $this->store( $changes, $secret );
-		$this->send_what_waits( (bool) $changes['refresh_on'] );
-		if ( ! empty( $saved['refresh_on'] ) && ! $changes['refresh_on'] ) {
+		$stored     = $this->store( $changes, $secret );
+		$refresh_on = SwitchConstants::effective( 'refresh_on', (bool) $changes['refresh_on'] );
+		$this->send_what_waits( $refresh_on );
+		if ( SwitchConstants::effective( 'refresh_on', ! empty( $saved['refresh_on'] ) ) && ! $refresh_on ) {
 			( new Outbox() )->cancel_unsent();
 		}
 

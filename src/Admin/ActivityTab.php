@@ -14,6 +14,7 @@ use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Jobs\SendJob;
 use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Secret;
+use Performant\HeadlessToolkit\SwitchConstants;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -157,7 +158,7 @@ final class ActivityTab {
 		$this->render_result();
 		if ( $active ) {
 			$this->render_buttons();
-		} elseif ( ! Settings::get()['refresh_on'] ) {
+		} elseif ( ! SwitchConstants::effective_setting( 'refresh_on' ) ) {
 			echo '<div class="notice notice-info inline"><p>' . esc_html__( "Refresh is off. Switch on 'Tell the frontend when content changes' on the Connection tab.", 'performant-headless-toolkit' ) . '</p></div>';
 		}
 		$this->render_filter( $counts, $state );
