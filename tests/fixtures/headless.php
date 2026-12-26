@@ -1,6 +1,6 @@
 <?php
 /**
- * Product fixture (SPEC §12): posts, categories, a page with a child, and three test post types.
+ * Product fixture (SPEC §12, §12b): posts, categories, a page with a child, three test post types, and the v0.2 extras.
  *
  * PHPUnit requires this file. Playwright reads its ids with `wp eval` (tests/e2e/utils/fixture.ts).
  * Running it again finds what it made, by slug, and creates nothing new. Set
@@ -9,13 +9,15 @@
  * @package Performant\HeadlessToolkit
  */
 
+require_once __DIR__ . '/headless-extras.php';
+
 if ( ! function_exists( 'perfheadless_fixture_headless' ) ) {
 
 	/**
 	 * Create the fixture, or delete it.
 	 *
 	 * @param bool $remove Delete instead of create.
-	 * @return array{posts: int[], categories: int[], page: int, child_page: int, post_types: string[]}|array{}
+	 * @return array<string, mixed> The ids (see headless-extras.php for the v0.2 keys), or an empty array when removing.
 	 */
 	function perfheadless_fixture_headless( bool $remove = false ): array {
 		if ( $remove ) {
@@ -42,7 +44,7 @@ if ( ! function_exists( 'perfheadless_fixture_headless' ) ) {
 				$ids[ $item['key'] ] = $id;
 			}
 		}
-		return $ids;
+		return array_merge( $ids, perfheadless_fixture_extras() );
 	}
 
 	/**
@@ -200,6 +202,7 @@ if ( ! function_exists( 'perfheadless_fixture_headless' ) ) {
 	 * Delete everything the fixture makes, children first.
 	 */
 	function perfheadless_fixture_remove(): void {
+		perfheadless_fixture_extras_remove();
 		foreach ( array_reverse( perfheadless_fixture_items() ) as $item ) {
 			$id = perfheadless_fixture_find( $item['type'], $item['path'] );
 			if ( $id ) {

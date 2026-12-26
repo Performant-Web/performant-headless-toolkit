@@ -1,6 +1,6 @@
 <?php
 /**
- * Large half of the product fixture (SPEC §12): 5,000 changes and 5,000 redirects.
+ * Large half of the product fixture (SPEC §12): 5,000 changes, 5,000 redirects and a page with 250 children.
  *
  * PHPUnit requires this file for the `large` group. It writes both tables directly, in inserts of
  * 500 rows, then rebuilds the redirect list once. Running it again seeds only the table that holds
@@ -18,15 +18,16 @@ if ( ! function_exists( 'perfheadless_fixture_headless_large' ) ) {
 	/**
 	 * Seed both tables up to 5,000 rows each, then rebuild the list.
 	 *
-	 * @return array{changes: int, redirects: int} Rows each table holds.
+	 * @return array{changes: int, redirects: int, children_parent: int} Rows each table holds, and the page with 250 children.
 	 */
 	function perfheadless_fixture_headless_large(): array {
 		global $wpdb;
 		$total = 5000;
 		if ( ! Lifecycle::ensure() ) {
 			return array(
-				'changes'   => 0,
-				'redirects' => 0,
+				'changes'         => 0,
+				'redirects'       => 0,
+				'children_parent' => 0,
 			);
 		}
 		$changes   = Lifecycle::table( 'perfheadless_changes' );
@@ -45,10 +46,43 @@ if ( ! function_exists( 'perfheadless_fixture_headless_large' ) ) {
 
 		// phpcs:disable WordPress.DB
 		return array(
-			'changes'   => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$changes}" ),
-			'redirects' => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$redirects}" ),
+			'changes'         => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$changes}" ),
+			'redirects'       => (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$redirects}" ),
+			'children_parent' => perfheadless_fixture_large_tree(),
 		);
 		// phpcs:enable WordPress.DB
+	}
+
+	/**
+	 * The page `large-tree` with 250 published children (ids consecutive), created unless it exists.
+	 *
+	 * @return int The page's id.
+	 */
+	function perfheadless_fixture_large_tree(): int {
+		$found = get_page_by_path( 'large-tree' );
+		if ( $found ) {
+			return (int) $found->ID;
+		}
+		$parent = wp_insert_post(
+			array(
+				'post_type'   => 'page',
+				'post_title'  => 'Large tree',
+				'post_name'   => 'large-tree',
+				'post_status' => 'publish',
+			)
+		);
+		for ( $i = 1; $i <= 250; $i++ ) {
+			wp_insert_post(
+				array(
+					'post_type'   => 'page',
+					'post_title'  => "Large child {$i}",
+					'post_name'   => "c{$i}",
+					'post_status' => 'publish',
+					'post_parent' => $parent,
+				)
+			);
+		}
+		return (int) $parent;
 	}
 
 	/**
