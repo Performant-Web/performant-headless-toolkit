@@ -85,7 +85,7 @@ final class Route extends RestBase {
 		}
 
 		$body = array(
-			'post'    => $this->prepare( $post, $user->ID ),
+			'post'    => $this->prepare( $post, $user->ID, Embed::wanted( $request->get_param( '_embed' ) ) ),
 			'path'    => $this->path_of( $post ),
 			'expires' => $claim['expires'],
 		);
@@ -109,9 +109,10 @@ final class Route extends RestBase {
 	 *
 	 * @param WP_Post $post    The post.
 	 * @param int     $user_id The token's user.
+	 * @param bool    $embed   Whether to add `_embedded` (F10).
 	 * @return array<string, mixed>
 	 */
-	private function prepare( WP_Post $post, int $user_id ): array {
+	private function prepare( WP_Post $post, int $user_id, bool $embed = false ): array {
 		$previous = get_current_user_id();
 		$title_cb = null;
 		wp_set_current_user( $user_id );
@@ -136,7 +137,12 @@ final class Route extends RestBase {
 			$request->set_param( 'context', 'view' );
 			$response = $controller->prepare_item_for_response( $post, $request );
 
-			return is_wp_error( $response ) ? array() : (array) rest_get_server()->response_to_data( $response, false );
+			if ( is_wp_error( $response ) ) {
+				return array();
+			}
+			$embedded = $embed ? ( new Embed() )->data( $response ) : null;
+
+			return null !== $embedded ? $embedded : (array) rest_get_server()->response_to_data( $response, false );
 		} finally {
 			if ( $title_cb ) {
 				remove_filter( 'the_title', $title_cb, 0 );

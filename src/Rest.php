@@ -81,7 +81,10 @@ final class Rest extends RestBase {
 				'methods'             => 'GET',
 				'callback'            => array( new Preview\Route( $this->connection ), 'answer' ),
 				'permission_callback' => '__return_true',
-				'args'                => array( 'token' => array( 'type' => 'string' ) ),
+				'args'                => array(
+					'token'  => array( 'type' => 'string' ),
+					'_embed' => array( 'type' => 'string' ),
+				),
 			)
 		);
 
