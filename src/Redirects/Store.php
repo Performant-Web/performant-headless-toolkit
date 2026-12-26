@@ -201,6 +201,34 @@ final class Store {
 	 * @return int|WP_Error The new id.
 	 */
 	public function add( string $source, string $destination, bool $temporary, bool $rebuild = true ) {
+		return $this->insert( $source, $destination, $temporary ? 0 : 1, 'manual', 0, $rebuild );
+	}
+
+	/**
+	 * Add an automatic, permanent redirect for a post (an old slug WordPress stored, SPEC F9).
+	 *
+	 * @param int    $post_id     The post the row belongs to.
+	 * @param string $source      Path to redirect from.
+	 * @param string $destination Path to redirect to.
+	 * @param bool   $rebuild     False to leave the list for the caller to rebuild.
+	 * @return int|WP_Error The new id.
+	 */
+	public function add_auto( int $post_id, string $source, string $destination, bool $rebuild = false ) {
+		return $this->insert( $source, $destination, 1, 'auto', $post_id, $rebuild );
+	}
+
+	/**
+	 * The checks and the insert behind add() and add_auto().
+	 *
+	 * @param string $source      Path to redirect from.
+	 * @param string $destination Path or http(s) address.
+	 * @param int    $permanent   1 for a 301, 0 for a 302.
+	 * @param string $origin      manual or auto.
+	 * @param int    $object_id   The post id for an auto row, else 0.
+	 * @param bool   $rebuild     Whether to rebuild the list.
+	 * @return int|WP_Error The new id.
+	 */
+	private function insert( string $source, string $destination, int $permanent, string $origin, int $object_id, bool $rebuild ) {
 		global $wpdb;
 		if ( ! Lifecycle::ensure() ) {
 			return new WP_Error( 'perfheadless_table_missing', __( 'The redirects table is missing.', 'performant-headless-toolkit' ), array( 'status' => 500 ) );
@@ -229,9 +257,9 @@ final class Store {
 				'source'           => $from,
 				'destination'      => $destination,
 				'destination_hash' => self::destination_hash( $destination ),
-				'permanent'        => $temporary ? 0 : 1,
-				'origin'           => 'manual',
-				'object_id'        => 0,
+				'permanent'        => $permanent,
+				'origin'           => $origin,
+				'object_id'        => $object_id,
 				'created'          => gmdate( 'Y-m-d H:i:s' ),
 			)
 		);

@@ -37,6 +37,7 @@ class CliTest extends LabTestCase {
 		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 		$this->drop_tables();
 		Lifecycle::ensure();
+		delete_post_meta_by_key( '_wp_old_slug' ); // This class's tables are not rolled back, so neither are old-slug posts of other tests.
 		delete_option( Settings::OPTION );
 		delete_option( Settings::STATE_OPTION );
 		update_option( 'permalink_structure', '/%postname%/' );
@@ -377,7 +378,7 @@ class CliTest extends LabTestCase {
 				: $query;
 		};
 		add_filter( 'query', $this->break );
-		foreach ( array( array( 'list' ), array( 'add', '/a', '/b/' ), array( 'delete', '/a' ), array( 'import', __DIR__ . '/fixtures/redirects-import.csv' ) ) as $args ) {
+		foreach ( array( array( 'list' ), array( 'add', '/a', '/b/' ), array( 'delete', '/a' ), array( 'import', __DIR__ . '/fixtures/redirects-import.csv' ), array( 'import-old-slugs' ) ) as $args ) {
 			$r = $this->cli()->run_redirects( $args, array() );
 			$this->assertSame( 1, $r['code'] );
 			$this->assertStringContainsString( 'could not be created', $r['lines'][0] );
@@ -467,5 +468,141 @@ class CliTest extends LabTestCase {
 		$this->assertSame( 2, $r['code'] );
 		$this->assertStringContainsString( 'On a single site', implode( "\n", $r['lines'] ) );
 		$this->assertTrue( Lifecycle::ensure(), 'nothing was removed' );
+	}
+
+	/**
+	 * A published post renamed from each slug in turn; the rows the rename may have recorded are cleared.
+	 *
+	 * @param string[] $slugs  First slug, then each rename.
+	 * @param string   $status The status to end with.
+	 * @param string   $type   The post type.
+	 */
+	private function renamed_post( array $slugs, string $status = 'publish', string $type = 'post' ): int {
+		global $wpdb;
+		$id = self::factory()->post->create(
+			array(
+				'post_name'   => array_shift( $slugs ),
+				'post_status' => 'publish',
+				'post_type'   => $type,
+			)
+		);
+		foreach ( $slugs as $slug ) {
+			wp_update_post(
+				array(
+					'ID'        => $id,
+					'post_name' => $slug,
+				)
+			);
+		}
+		if ( 'publish' !== $status ) {
+			wp_update_post(
+				array(
+					'ID'          => $id,
+					'post_status' => $status,
+				)
+			);
+		}
+		$wpdb->query( "DELETE FROM {$wpdb->prefix}perfheadless_redirects" ); // phpcs:ignore WordPress.DB
+		return $id;
+	}
+
+	private function old_slug_rows(): array {
+		global $wpdb;
+		return (array) $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}perfheadless_redirects ORDER BY source", ARRAY_A ); // phpcs:ignore WordPress.DB
+	}
+
+	public function test_import_old_slugs_adds_a_row_for_a_renamed_post() {
+		$id = $this->renamed_post( array( 'hello', 'hello-world' ) );
+		$r  = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertSame( 'Added 1 redirects. Skipped 0.', end( $r['lines'] ) );
+		$rows = $this->old_slug_rows();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '/hello', $rows[0]['source'] );
+		$this->assertSame( '/hello-world/', $rows[0]['destination'] );
+		$this->assertSame( '1', (string) $rows[0]['permanent'] );
+		$this->assertSame( 'auto', $rows[0]['origin'] );
+		$this->assertSame( (string) $id, (string) $rows[0]['object_id'] );
+		$this->assertStringContainsString( '"/hello":', $this->redirect_map() );
+		$again = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		$this->assertStringContainsString( 'Added 0 redirects. Skipped 1.', implode( "\n", $again['lines'] ) );
+	}
+
+	public function test_import_old_slugs_a_post_renamed_twice_gives_two_rows() {
+		$this->renamed_post( array( 'one', 'two', 'three' ) );
+		$r = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		$this->assertSame( 'Added 2 redirects. Skipped 0.', end( $r['lines'] ) );
+		$rows = $this->old_slug_rows();
+		$this->assertSame( array( '/one', '/two' ), array_column( $rows, 'source' ) );
+		$this->assertSame( array( '/three/', '/three/' ), array_column( $rows, 'destination' ) );
+	}
+
+	public function test_import_old_slugs_dry_run_writes_nothing() {
+		$this->renamed_post( array( 'hello', 'hello-world' ) );
+		$count = $this->rebuild_count();
+		$r     = $this->cli()->run_redirects( array( 'import-old-slugs' ), array( 'dry-run' => true ) );
+		$this->assertSame( 0, $r['code'] );
+		$this->assertSame( 'Would add 1 redirects. Skipped 0.', end( $r['lines'] ) );
+		$this->assertSame( array(), $this->old_slug_rows() );
+		$this->assertSame( 0, $count[0] );
+	}
+
+	public function test_import_old_slugs_skips_an_address_in_use_and_an_existing_redirect() {
+		$this->renamed_post( array( 'taken', 'moved' ) );
+		self::factory()->post->create(
+			array(
+				'post_name'   => 'taken',
+				'post_status' => 'publish',
+			)
+		);
+		$this->renamed_post( array( 'manual', 'manual-new' ) );
+		$this->cli()->run_redirects( array( 'add', '/manual', '/x/' ), array() );
+		$r    = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		$text = implode( "\n", $r['lines'] );
+		$this->assertMatchesRegularExpression( '/Post \d+, old slug taken: That address is in use/', $text );
+		$this->assertMatchesRegularExpression( '/Post \d+, old slug manual: A redirect from this address already exists/', $text );
+		$this->assertStringContainsString( 'Added 0 redirects. Skipped 2.', $text );
+	}
+
+	public function test_import_old_slugs_never_reads_drafts_private_posts_or_pages() {
+		$this->renamed_post( array( 'a-old', 'a-new' ), 'draft' );
+		$this->renamed_post( array( 'b-old', 'b-new' ), 'private' );
+		$page = self::factory()->post->create(
+			array(
+				'post_type'   => 'page',
+				'post_status' => 'publish',
+				'post_name'   => 'p-new',
+			)
+		);
+		add_post_meta( $page, '_wp_old_slug', 'p-old' );
+		$r = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		$this->assertSame( array( 'No old slugs found.' ), $r['lines'] );
+		$this->assertSame( 0, $r['code'] );
+	}
+
+	public function test_import_old_slugs_stops_at_the_cap_with_exit_1() {
+		$this->renamed_post( array( 'a', 'a2' ) );
+		$this->renamed_post( array( 'b', 'b2' ) );
+		$this->cli()->run_redirects( array( 'add', '/keep', '/x/' ), array() );
+		$cap = static fn() => 1;
+		add_filter( 'perfheadless_max_redirects', $cap );
+		$r   = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		remove_filter( 'perfheadless_max_redirects', $cap );
+		$this->assertSame( 1, $r['code'] );
+		$this->assertStringContainsString( '1 redirects is the limit', implode( "\n", $r['lines'] ) );
+		$this->assertCount( 1, $this->old_slug_rows() );
+	}
+
+	public function test_import_old_slugs_with_none_found_exits_0() {
+		$r = $this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		$this->assertSame( array( 'No old slugs found.' ), $r['lines'] );
+		$this->assertSame( 0, $r['code'] );
+	}
+
+	public function test_deleting_a_post_for_good_removes_its_old_slug_rows() {
+		$id = $this->renamed_post( array( 'hello', 'hello-world' ) );
+		$this->cli()->run_redirects( array( 'import-old-slugs' ), array() );
+		wp_delete_post( $id, true );
+		$this->assertSame( array(), $this->old_slug_rows() );
 	}
 }

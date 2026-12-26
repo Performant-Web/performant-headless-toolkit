@@ -13,8 +13,10 @@ use Performant\HeadlessToolkit\Changes\Sender;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Jobs\SendJob;
 use Performant\HeadlessToolkit\Redirects\Map;
+use Performant\HeadlessToolkit\Redirects\OldSlugs;
 use Performant\HeadlessToolkit\Redirects\Store;
 use WP_CLI;
+use WP_Error;
 
 /**
  * Each subcommand is a thin wrapper over a run_* method that calls the same code as the REST routes. The shell
@@ -148,7 +150,7 @@ final class Cli {
 	 * ## OPTIONS
 	 *
 	 * <command>
-	 * : list, add, delete or import.
+	 * : list, add, delete, import or import-old-slugs.
 	 *
 	 * [<source>]
 	 * : For add and delete: the path to redirect from.
@@ -157,7 +159,7 @@ final class Cli {
 	 * : For add: a path or an http(s) address.
 	 *
 	 * [--dry-run]
-	 * : For import: check the file and print the result, adding nothing. The file is a CSV with the header source,destination,permanent.
+	 * : For import and import-old-slugs: check and print the result, adding nothing. The import file is a CSV with the header source,destination,permanent.
 	 *
 	 * [--temporary]
 	 * : For add: a temporary (302) redirect.
@@ -172,6 +174,7 @@ final class Cli {
 	 *
 	 *     wp performant-headless redirects add /old-page /new-page/ --temporary
 	 *     wp performant-headless redirects import redirects.csv --dry-run
+	 *     wp performant-headless redirects import-old-slugs --dry-run
 	 *
 	 * @subcommand redirects
 	 *
@@ -377,7 +380,7 @@ final class Cli {
 	 */
 	public function run_redirects( array $args, array $assoc ): array {
 		$command = (string) array_shift( $args );
-		if ( ! in_array( $command, array( 'list', 'add', 'delete', 'import' ), true ) ) {
+		if ( ! in_array( $command, array( 'list', 'add', 'delete', 'import', 'import-old-slugs' ), true ) ) {
 			return $this->result( 2, array( 'Unknown redirects command ' . $command . '.' ) );
 		}
 		if ( ! Lifecycle::ensure() ) {
@@ -390,11 +393,100 @@ final class Cli {
 			return $this->redirects_add( (string) ( $args[0] ?? '' ), (string) ( $args[1] ?? '' ), isset( $assoc['temporary'] ) );
 		}
 
+		if ( 'import-old-slugs' === $command ) {
+			return $this->redirects_old_slugs( isset( $assoc['dry-run'] ) );
+		}
+
 		if ( 'import' === $command ) {
 			return $this->redirects_import( (string) ( $args[0] ?? '' ), isset( $assoc['dry-run'] ) );
 		}
 
 		return $this->redirects_delete( (string) ( $args[0] ?? '' ) );
+	}
+
+	/**
+	 * Add a redirect for each old slug WordPress stores, 200 posts at a time (SPEC F9).
+	 *
+	 * @param bool $dry_run Check only.
+	 * @return array{code: int, lines: string[]}
+	 */
+	private function redirects_old_slugs( bool $dry_run ): array {
+		$old   = new OldSlugs();
+		$store = new Store();
+		$lines = array();
+		$added = 0;
+		$skips = 0;
+		$seen  = array();
+		$last  = 0;
+		$found = false;
+		$code  = 0;
+		do {
+			$batch = $old->pairs( $last );
+			$last  = $batch['last_id'];
+			foreach ( $batch['items'] as $item ) {
+				$found = true;
+				$error = $this->old_slug_row( $old, $store, $item, $dry_run, $seen, $added );
+				if ( null === $error ) {
+					++$added;
+					continue;
+				}
+				if ( $error instanceof WP_Error && 'perfheadless_redirect_cap' === $error->get_error_code() ) {
+					$lines[] = $error->get_error_message();
+					$code    = 1;
+					break 2;
+				}
+				++$skips;
+				$lines[] = sprintf( 'Post %d, old slug %s: %s', $item['post_id'], $item['old_slug'], is_wp_error( $error ) ? $error->get_error_message() : $error );
+			}
+		} while ( $batch['items'] );
+		if ( $added > 0 && ! $dry_run ) {
+			Map::rebuild();
+		}
+		if ( ! $found ) {
+			$lines[] = 'No old slugs found.';
+		} elseif ( 0 === $code ) {
+			$lines[] = sprintf( $dry_run ? 'Would add %d redirects. Skipped %d.' : 'Added %d redirects. Skipped %d.', $added, $skips );
+		}
+
+		return $this->result( $code, $lines );
+	}
+
+	/**
+	 * One old slug: null when added (or would be), else the reason or error.
+	 *
+	 * @param OldSlugs            $old     The reader.
+	 * @param Store               $store   The store.
+	 * @param array<string,mixed> $item    The pair.
+	 * @param bool                $dry_run Check only.
+	 * @param array<string,bool>  $seen    Sources met so far in a dry run.
+	 * @param int                 $added   Rows added so far.
+	 * @return string|WP_Error|null
+	 */
+	private function old_slug_row( OldSlugs $old, Store $store, array $item, bool $dry_run, array &$seen, int $added ) {
+		$reason = $old->skip_reason( $item );
+		if ( '' !== $reason ) {
+			return $reason;
+		}
+		if ( ! $dry_run ) {
+			$result = $store->add_auto( (int) $item['post_id'], (string) $item['source'], (string) $item['destination'] );
+
+			return is_wp_error( $result ) ? $result : null;
+		}
+		$error = $store->check( (string) $item['source'], (string) $item['destination'] );
+		$key   = Store::source( (string) $item['source'] );
+		if ( ! $error && ( isset( $seen[ $key ] ) || null !== $store->find( (string) $item['source'] ) ) ) {
+			return __( 'A redirect from this address already exists', 'performant-headless-toolkit' );
+		}
+		if ( ! $error && $store->count() + $added >= Store::cap() ) {
+			/* translators: %s: the number of redirects allowed. */
+			return new WP_Error( 'perfheadless_redirect_cap', sprintf( __( '%s redirects is the limit. Delete some, or raise it with the perfheadless_max_redirects filter.', 'performant-headless-toolkit' ), number_format_i18n( Store::cap() ) ) );
+		}
+		if ( $error ) {
+			return $error;
+		}
+		$seen[ $key ] = true;
+
+		return null;
 	}
 
 	/**

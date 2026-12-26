@@ -47,7 +47,7 @@ Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and c
 
 = How do I send old addresses to the new ones on my frontend? =
 
-Set `WORDPRESS_URL` in the frontend's environment, switch on "Publish the list of old and new addresses" in the plugin's settings, and copy `proxy.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository to your app's root and `lib/`. The frontend fetches the list with the tag `redirects`, so a change in WordPress reaches it at once. A page is served as usual when WordPress is down or the list is off.
+Set `WORDPRESS_URL` in the frontend's environment, switch on "Publish the list of old and new addresses" in the plugin's settings, and copy `proxy.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository to your app's root and `lib/`. The frontend fetches the list with the tag `redirects`, so a change in WordPress reaches it at once. A page is served as usual when WordPress is down or the list is off. To add redirects from the old slugs WordPress already stores for your published posts, run `wp performant-headless redirects import-old-slugs` (add `--dry-run` to see what it would do first).
 
 = Uninstalling on a large network =
 
@@ -69,6 +69,7 @@ The example files for the App Router (the revalidate route and its signature che
 * Admin tables at 390 px: the first heading stays visible, so the other headings no longer hide.
 * The foot of the screen on every tab: "Keep data when the plugin is deleted" and a Copy diagnostics block to paste when you ask for help (no frontend address, no secret, no paths or tokens), also in Site Health → Info. `POST /settings` sets Keep data.
 * In development.
+* WP-CLI: `performant-headless redirects import-old-slugs [--dry-run]` adds a redirect for each old slug WordPress stores for published posts.
 * readme: External services lists every call and route.
 * Examples: `proxy.ts` sends old addresses to their new ones from the published redirect list (307 or 308), with a Node test of the redirect reader.
 * Readme: say that the preview link carries the editor's user id.
