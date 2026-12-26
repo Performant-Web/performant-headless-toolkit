@@ -267,6 +267,151 @@ class WatcherTest extends WP_UnitTestCase {
 		$this->assertSame( array( '/category/news/' ), $this->paths( $rows[0] ) );
 	}
 
+	private function redirect_rows(): array {
+		global $wpdb;
+		$redirects = Lifecycle::table( 'perfheadless_redirects' );
+		return $wpdb->get_results( "SELECT source, destination, permanent, origin, object_id FROM {$redirects} ORDER BY source", ARRAY_A );
+	}
+
+	private function rename_term( int $term_id, string $slug ): void {
+		wp_update_term( $term_id, 'category', array( 'slug' => $slug ) );
+		$this->flush();
+		$this->clear();
+	}
+
+	public function test_a_term_slug_change_records_one_automatic_redirect() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->flush();
+		$this->clear();
+		$this->rename_term( $cat, 'latest' );
+		$this->assertSame(
+			array(
+				array(
+					'source'      => '/category/news',
+					'destination' => '/category/latest/',
+					'permanent'   => '1',
+					'origin'      => 'auto',
+					'object_id'   => '0',
+				),
+			),
+			$this->redirect_rows()
+		);
+
+		$this->rename_term( $cat, 'updates' );
+		$rows = $this->redirect_rows();
+		$this->assertSame( array( '/category/latest', '/category/news' ), array_column( $rows, 'source' ) );
+		$this->assertSame( array( '/category/updates/', '/category/updates/' ), array_column( $rows, 'destination' ) );
+
+		$this->rename_term( $cat, 'news' );
+		$this->assertNotContains( '/category/news', array_column( $this->redirect_rows(), 'source' ) );
+	}
+
+	public function test_three_term_slug_changes_in_one_request_make_one_row() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->flush();
+		$this->clear();
+		wp_update_term( $cat, 'category', array( 'slug' => 'a' ) );
+		wp_update_term( $cat, 'category', array( 'slug' => 'b' ) );
+		wp_update_term( $cat, 'category', array( 'slug' => 'c' ) );
+		$this->flush();
+		$rows = $this->redirect_rows();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '/category/news', $rows[0]['source'] );
+		$this->assertSame( '/category/c/', $rows[0]['destination'] );
+	}
+
+	public function test_a_term_rename_carries_the_old_path_in_the_change() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->flush();
+		$this->clear();
+		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+		$rows = $this->flush();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( array( '/category/latest/', '/category/news/' ), $this->paths( $rows[0] ) );
+		$this->assertSame( array( 'term-' . $cat, 'tax-category' ), json_decode( $rows[0]['tags'], true ) );
+	}
+
+	public function test_a_description_change_and_a_deleted_term_add_no_redirect() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->flush();
+		$this->clear();
+		wp_update_term( $cat, 'category', array( 'description' => 'About' ) );
+		$this->flush();
+		$this->assertSame( array(), $this->redirect_rows() );
+		$this->clear();
+		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+		$this->flush();
+		$this->clear();
+		wp_delete_term( $cat, 'category' );
+		$this->flush();
+		$this->assertCount( 1, $this->redirect_rows() );
+	}
+
+	public function test_a_moved_hierarchical_term_redirects_only_itself() {
+		register_taxonomy( 'topic', 'post', array( 'public' => true, 'hierarchical' => true, 'rewrite' => array( 'slug' => 'topic', 'hierarchical' => true ) ) );
+		Resolver::flush();
+		$a = self::factory()->term->create( array( 'taxonomy' => 'topic', 'slug' => 'a' ) );
+		$b = self::factory()->term->create( array( 'taxonomy' => 'topic', 'slug' => 'b' ) );
+		self::factory()->term->create( array( 'taxonomy' => 'topic', 'slug' => 'kid', 'parent' => $b ) );
+		$this->flush();
+		$this->clear();
+		wp_update_term( $b, 'topic', array( 'parent' => $a ) );
+		$this->flush();
+		$rows = $this->redirect_rows();
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '/topic/b', $rows[0]['source'] );
+		$this->assertSame( '/topic/a/b/', $rows[0]['destination'] );
+		unregister_taxonomy( 'topic' );
+	}
+
+	public function test_a_term_rename_at_the_cap_adds_no_row_and_costs_few_queries() {
+		global $wpdb;
+		$redirects = Lifecycle::table( 'perfheadless_redirects' );
+		$cat       = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->flush();
+		$this->clear();
+		$this->connect( false ); // Only the redirect rows and the list are counted (SPEC §10b).
+		add_filter( 'perfheadless_max_redirects', fn() => 1 );
+		$wpdb->insert(
+			$redirects,
+			array(
+				'source_hash'      => md5( '/x' ),
+				'source'           => '/x',
+				'destination'      => '/y/',
+				'destination_hash' => md5( '/y/' ),
+				'permanent'        => 1,
+				'origin'           => 'auto',
+				'object_id'        => 123,
+				'created'          => gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		$seen = 0;
+		add_filter(
+			'query',
+			function ( $sql ) use ( &$seen ) {
+				if ( false !== strpos( $sql, 'perfheadless_redirects' ) || false !== strpos( $sql, 'perfheadless_log' ) ) {
+					++$seen;
+				}
+				return $sql;
+			}
+		);
+		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+		$this->watcher->flush();
+		$this->assertLessThanOrEqual( 8, $seen );
+		$this->assertSame( array( '/x' ), array_column( $this->redirect_rows(), 'source' ) );
+		$this->assertSame( '123', $this->redirect_rows()[0]['object_id'] );
+	}
+
+	public function test_plain_permalinks_record_no_term_redirect() {
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->set_permalink_structure( '' );
+		$watcher = new Watcher();
+		$watcher->register();
+		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+		$watcher->flush();
+		$this->assertSame( array(), $this->redirect_rows() );
+	}
+
 	public function test_a_term_removed_in_the_same_request_is_added() {
 		$cat   = self::factory()->category->create( array( 'slug' => 'news' ) );
 		$other = self::factory()->category->create( array( 'slug' => 'other' ) );

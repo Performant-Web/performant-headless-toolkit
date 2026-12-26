@@ -205,13 +205,14 @@ final class Resolver {
 	 *
 	 * @param WP_Term $term   The term.
 	 * @param string  $reason Why it changed.
-	 * @param string  $path   Its archive path (after the edit, or before the deletion).
+	 * @param string  $path     Its archive path (after the edit, or before the deletion).
+	 * @param string  $old_path Its archive path before an edit that changed it (F8), else empty.
 	 * @return array{paths: string[], tags: string[]}|null
 	 */
-	public static function for_term( WP_Term $term, string $reason, string $path ): ?array {
+	public static function for_term( WP_Term $term, string $reason, string $path, string $old_path = '' ): ?array {
 		$lists = self::clean(
 			array(
-				'paths' => array( $path ),
+				'paths' => array( $path, $old_path ),
 				'tags'  => array( 'term-' . $term->term_id, 'tax-' . $term->taxonomy ),
 			)
 		);
