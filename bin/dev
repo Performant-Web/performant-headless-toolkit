@@ -34,7 +34,7 @@ ROOT="${DEV_ROOT:-$TOOLS}"
 ROOT="$(cd "$ROOT" && pwd)"
 cd "$ROOT"
 
-KEYS="DEV_IMAGE_TAG DB_IMAGE WP_PORT WOOCOMMERCE MULTISITE QUERY_MONITOR"
+KEYS="DEV_IMAGE_TAG DB_IMAGE WP_PORT WOOCOMMERCE MULTISITE QUERY_MONITOR CONFLICT_PLUGINS"
 STATE="${DEV_STATE:-$ROOT/.dev.state}"
 REPO=Performant-Web/performant-headless-toolkit
 PLUGIN=/var/www/html/wp-content/plugins/performant-headless-toolkit
@@ -139,7 +139,7 @@ settings() {
 		[ -n "${!k:-}" ] || die "$k has no value (.dev.env sets every key)"
 	done
 	local s
-	for s in WOOCOMMERCE MULTISITE QUERY_MONITOR; do
+	for s in WOOCOMMERCE MULTISITE QUERY_MONITOR CONFLICT_PLUGINS; do
 		case "${!s}" in on | off) ;; *) die "$s is on or off" ;; esac
 	done
 	# WordPress multisite doesn't accept a port in the site address.
@@ -255,6 +255,19 @@ sed -e "s/youremptytestdbnamehere/wordpress_test/" \
 SH
 }
 
+# SPEC §11's conflict set, for tests/e2e/conflicts.spec.ts. off leaves them as
+# they are, as WOOCOMMERCE=off does.
+CONFLICT_SET="wp-graphql wordpress-seo litespeed-cache"
+install_conflict_plugins() { # install_conflict_plugins [--network]
+	local slug
+	# shellcheck disable=SC2086 # a list of slugs
+	wpcli plugin install $CONFLICT_SET --activate "$@" >/dev/null || true
+	for slug in $CONFLICT_SET; do
+		wpcli plugin is-active "$slug" "$@" >/dev/null 2>&1 ||
+			die "CONFLICT_PLUGINS=on: $slug isn't active after install (it needs downloads.wordpress.org)"
+	done
+}
+
 install_site() {
 	local u
 	u="$(url)"
@@ -269,6 +282,9 @@ install_site() {
 	[ "$MULTISITE" = on ] && network=(--network)
 	if [ "$WOOCOMMERCE" = on ]; then
 		wpcli plugin install woocommerce --activate "${network[@]}" >/dev/null || die "couldn't install WooCommerce (it needs downloads.wordpress.org)"
+	fi
+	if [ "$CONFLICT_PLUGINS" = on ]; then
+		install_conflict_plugins "${network[@]}"
 	fi
 	if wpcli plugin is-installed action-scheduler >/dev/null 2>&1; then
 		wpcli plugin activate action-scheduler "${network[@]}" >/dev/null
@@ -299,7 +315,7 @@ cmd_up() {
 	settings "$@"
 	command -v docker >/dev/null || die "Docker isn't installed"
 	save_state
-	echo "Starting: cm-dev:$(image_ref), ${DB_IMAGE}, WooCommerce ${WOOCOMMERCE}, multisite ${MULTISITE}, Query Monitor ${QUERY_MONITOR}"
+	echo "Starting: cm-dev:$(image_ref), ${DB_IMAGE}, WooCommerce ${WOOCOMMERCE}, multisite ${MULTISITE}, Query Monitor ${QUERY_MONITOR}, conflict plugins ${CONFLICT_PLUGINS}"
 	dc up -d --wait --quiet-pull
 	# The image's entrypoint copies WordPress into place as it starts.
 	wait_for 60 "WordPress's files" dc exec -T wp test -f /var/www/html/wp-config.php
