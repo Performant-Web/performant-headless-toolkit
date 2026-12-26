@@ -41,6 +41,13 @@ final class Watcher {
 	private array $before = array();
 
 	/**
+	 * Archive path before, per public term id (the first read wins).
+	 *
+	 * @var array<int, string>
+	 */
+	private array $term_before = array();
+
+	/**
 	 * Copy of a post about to be deleted, with its public term ids.
 	 *
 	 * @var array<int, array{post: WP_Post, terms: int[]}>
@@ -104,6 +111,7 @@ final class Watcher {
 		add_action( 'transition_post_status', array( $this, 'on_transition' ), 10, 3 );
 		add_action( 'post_updated', array( $this, 'on_updated' ), 10, 3 );
 		add_action( 'set_object_terms', array( $this, 'on_object_terms' ), 10, 6 );
+		add_action( 'edit_terms', array( $this, 'on_before_term_edit' ), 10, 2 );
 		add_action( 'edited_term', array( $this, 'on_term_edited' ), 10, 3 );
 		add_action( 'pre_delete_term', array( $this, 'on_before_term_delete' ), 10, 2 );
 		add_action( 'delete_term', array( $this, 'on_term_deleted' ), 10, 3 );
@@ -205,6 +213,22 @@ final class Watcher {
 	}
 
 	/**
+	 * Keep the archive path a public term has now (edit_terms, before its row is updated).
+	 *
+	 * @param int    $term_id  Term id.
+	 * @param string $taxonomy Taxonomy.
+	 */
+	public function on_before_term_edit( $term_id, $taxonomy ): void {
+		if ( isset( $this->term_before[ (int) $term_id ] ) || ! in_array( $taxonomy, Resolver::taxonomies(), true ) ) {
+			return;
+		}
+		$term = get_term( (int) $term_id, $taxonomy );
+		if ( $term instanceof WP_Term && Resolver::is_public_term( $term ) ) {
+			$this->term_before[ $term->term_id ] = Resolver::term_path( $term );
+		}
+	}
+
+	/**
 	 * A term was edited; its path is read on shutdown.
 	 *
 	 * @param int    $term_id  Term id.
@@ -277,6 +301,7 @@ final class Watcher {
 		$this->before        = array();
 		$this->deleted_posts = array();
 		$this->deleted_terms = array();
+		$this->term_before   = array();
 		$this->lost          = array();
 
 		// F4 records first, connected or not, so the request's own redirect list change is written with the rest.
@@ -352,7 +377,15 @@ final class Watcher {
 		if ( ! $term instanceof WP_Term || ! Resolver::is_public_term( $term ) ) {
 			return null;
 		}
-		$lists = Resolver::for_term( $term, $reason, $path );
+		$old = '';
+		if ( ! isset( $this->deleted_terms[ $id ] ) ) {
+			$before = $this->term_before[ $id ] ?? '';
+			if ( '' !== $before && '' !== $path && untrailingslashit( $before ) !== untrailingslashit( $path ) ) {
+				$old                  = $before;
+				$this->path_changes[] = array( 0, $before, $path );
+			}
+		}
+		$lists = Resolver::for_term( $term, $reason, $path, $old );
 		return $lists ? $this->row( $reason, 'term', $id, $lists ) : null;
 	}
 
