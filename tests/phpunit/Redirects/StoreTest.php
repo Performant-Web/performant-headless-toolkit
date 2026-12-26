@@ -328,6 +328,30 @@ class StoreTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( 8, $ours );
 	}
 
+	public function test_a_child_with_an_earlier_redirect_stays_one_hop_when_the_parent_is_renamed() {
+		$about = self::factory()->post->create(
+			array(
+				'post_type' => 'page',
+				'post_name' => 'about',
+			)
+		);
+		$team  = self::factory()->post->create(
+			array(
+				'post_type'   => 'page',
+				'post_name'   => 'team',
+				'post_parent' => $about,
+			)
+		);
+		( new Store() )->add( '/old-team', '/about/team/', false );
+		$this->rename( 'company', $about );
+
+		$rows = $this->rows();
+		$this->assertSame( '/company/team/', $rows['/old-team'] );
+		$this->assertSame( '/company/team/', $rows['/about/team'] );
+		$this->assertSame( '/company/', $rows['/about'] );
+		$this->assertSame( $team, (int) $GLOBALS['wpdb']->get_var( "SELECT object_id FROM {$this->table} WHERE source = '/about/team'" ) );
+	}
+
 	public function test_count_is_the_row_count() {
 		$this->assertSame( 0, ( new Store() )->count() );
 		( new Store() )->add( '/a', '/b', false );

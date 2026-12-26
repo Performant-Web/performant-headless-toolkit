@@ -76,6 +76,27 @@ final class Watcher {
 	private array $path_changes = array();
 
 	/**
+	 * Paths of the public descendants before a save that may move their page (F12), per post id.
+	 *
+	 * @var array<int, array{count: int, paths: array<int, string>}>
+	 */
+	private array $children_before = array();
+
+	/**
+	 * Descendants that moved, for F4 and F3: [ id, before, after ], parent first then by id.
+	 *
+	 * @var array<int, array{0: int, 1: string, 2: string}>
+	 */
+	private array $child_moves = array();
+
+	/**
+	 * How many descendants a moved page had, per parent id (for the "all" change).
+	 *
+	 * @var array<int, int>
+	 */
+	private array $child_counts = array();
+
+	/**
 	 * How many of path_changes Store has already been given (path_changes() stays readable after a flush).
 	 *
 	 * @var int
@@ -105,7 +126,7 @@ final class Watcher {
 		if ( '' === (string) get_option( 'permalink_structure' ) ) {
 			return;
 		}
-		add_action( 'pre_post_update', array( $this, 'on_before_change' ) );
+		add_action( 'pre_post_update', array( $this, 'on_before_update' ), 10, 2 );
 		add_action( 'wp_trash_post', array( $this, 'on_before_change' ) );
 		add_action( 'before_delete_post', array( $this, 'on_before_delete' ), 10, 2 );
 		add_action( 'transition_post_status', array( $this, 'on_transition' ), 10, 3 );
@@ -127,6 +148,20 @@ final class Watcher {
 		$post = get_post( (int) $post_id );
 		if ( $post instanceof WP_Post ) {
 			$this->keep_before( $post );
+		}
+	}
+
+	/**
+	 * Keep the path a public post has now, and its descendants' when this save may move it (pre_post_update).
+	 *
+	 * @param int                 $post_id Post id.
+	 * @param array<string,mixed> $data    The data about to be saved.
+	 */
+	public function on_before_update( $post_id, $data = array() ): void {
+		$this->on_before_change( $post_id );
+		$post = get_post( (int) $post_id );
+		if ( $post instanceof WP_Post && ! isset( $this->children_before[ $post->ID ] ) && Children::may_move( $post, (array) $data ) ) {
+			$this->children_before[ $post->ID ] = Children::before( $post );
 		}
 	}
 
@@ -298,17 +333,20 @@ final class Watcher {
 				$changes[] = $change;
 			}
 		}
-		$this->before        = array();
-		$this->deleted_posts = array();
-		$this->deleted_terms = array();
-		$this->term_before   = array();
-		$this->lost          = array();
+		$this->before          = array();
+		$this->children_before = array();
+		$this->deleted_posts   = array();
+		$this->deleted_terms   = array();
+		$this->term_before     = array();
+		$this->lost            = array();
 
 		// F4 records first, connected or not, so the request's own redirect list change is written with the rest.
-		$moves = array_slice( $this->path_changes, $this->recorded );
-		if ( $moves ) {
-			$this->recorded = count( $this->path_changes );
-			( new Store() )->record_moves( $moves );
+		$moves    = array_slice( $this->path_changes, $this->recorded );
+		$children = $this->child_moves;
+		if ( $moves || $children ) {
+			$this->recorded    = count( $this->path_changes );
+			$this->child_moves = array();
+			( new Store() )->record_moves( $moves, $children );
 		}
 		if ( $events && false === SwitchConstants::owner( 'refresh_on' ) ) {
 			( new Outbox() )->cancel_unsent(); // A constant turned refresh off: what waits is cancelled (F11).
@@ -316,6 +354,25 @@ final class Watcher {
 		if ( $changes && $this->connection()->is_active( 'refresh' ) ) {
 			$this->written += (int) ( new Outbox() )->write( $changes );
 		}
+		if ( $this->child_counts && $this->connection()->is_active( 'refresh' ) ) {
+			$this->written += $this->add_all_for_children();
+		}
+		$this->child_counts = array();
+	}
+
+	/**
+	 * More than 20 moved child pages: one change refreshes everything (F12).
+	 *
+	 * @return int 1 when a change was stored.
+	 */
+	private function add_all_for_children(): int {
+		$outbox = new Outbox();
+		foreach ( $this->child_counts as $count ) {
+			if ( $count > 0 ) {
+				return $outbox->add_all( sprintf( 'Replaced for %d child pages', $count ) ) > 0 ? 1 : 0;
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -340,12 +397,20 @@ final class Watcher {
 			return null;
 		}
 		$before = $this->before[ $id ] ?? '';
+		$kids   = array();
 		if ( 'publish' === $reason || 'update' === $reason ) {
 			$after = Resolver::is_public_post( $post ) ? Resolver::post_path( $post ) : '';
 			$own   = array( $after );
 			if ( 'update' === $reason && '' !== $before && untrailingslashit( $before ) !== untrailingslashit( $after ) ) {
 				$own[]                = $before;
 				$this->path_changes[] = array( $id, $before, $after );
+				$kids                 = isset( $this->children_before[ $id ] ) ? Children::moves( $post, $this->children_before[ $id ] ) : array();
+				if ( $kids ) {
+					$this->child_moves = array_merge( $this->child_moves, $kids );
+					if ( count( $kids ) > Resolver::MAX_CHILDREN ) {
+						$this->child_counts[ $id ] = $this->children_before[ $id ]['count'];
+					}
+				}
 			}
 		} else {
 			if ( '' === $before ) {
@@ -355,7 +420,7 @@ final class Watcher {
 			}
 			$own = array( $before );
 		}
-		$lists = Resolver::for_post( $post, $reason, $own, $extra );
+		$lists = Resolver::for_post( $post, $reason, $own, $extra, $kids );
 		return $lists ? $this->row( $reason, 'post', $id, $lists ) : null;
 	}
 

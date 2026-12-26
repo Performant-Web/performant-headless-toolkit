@@ -88,6 +88,22 @@ class Outbox {
 	}
 
 	/**
+	 * One queued change that refreshes everything, unless one already waits (F3 rule 1; F12).
+	 *
+	 * @param string $detail Why, shown in the list.
+	 * @return int The new row's id, 0 when one already waits or the table is unavailable.
+	 */
+	public function add_all( string $detail ): int {
+		if ( ! Lifecycle::ensure() || $this->exists( "reason = 'all' AND state IN ('queued','waiting')" ) ) {
+			return 0;
+		}
+		$id = $this->insert( 'all', 'none', 0, array( '/' ), array(), $detail );
+		$this->enforce_limits();
+
+		return $id;
+	}
+
+	/**
 	 * Take the next batch: oldest first, within the path and tag limits, at least one change.
 	 *
 	 * @param int      $max_paths Path limit after duplicates are removed.

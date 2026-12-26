@@ -64,6 +64,7 @@ The example files for the App Router (the revalidate route and its signature che
 == Changelog ==
 
 = 0.1.0 =
+* When a page's address changes, its public child pages get redirects too (200 at most, filter `perfheadless_max_children`), and their addresses are refreshed.
 * A "Paths and tags" tab: extra paths and tags per post type, with placeholders and an example for your newest post.
 * Admin tables read at 390 px: each cell is labelled with its column, the Refresh a path field fits the screen, and the Secret hint shows its command as plain text.
 * Admin tables at 390 px: the first heading stays visible, so the other headings no longer hide.

@@ -19,6 +19,8 @@ final class Resolver {
 	private const MAX_LIST  = 25;
 	private const MAX_TERMS = 20;
 
+	public const MAX_CHILDREN = 20;
+
 	/**
 	 * Request cache for post_types() and taxonomies().
 	 *
@@ -158,13 +160,14 @@ final class Resolver {
 	/**
 	 * Paths and tags of a post change.
 	 *
-	 * @param WP_Post  $post           The post.
-	 * @param string   $reason         Why it changed.
-	 * @param string[] $own_paths      Its own paths (after, then before).
-	 * @param int[]    $other_term_ids Terms it lost, or had when deleted.
+	 * @param WP_Post                                         $post           The post.
+	 * @param string                                          $reason         Why it changed.
+	 * @param string[]                                        $own_paths      Its own paths (after, then before).
+	 * @param int[]                                           $other_term_ids Terms it lost, or had when deleted.
+	 * @param array<int, array{0: int, 1: string, 2: string}> $children       Descendants that moved (F12): id, before, after.
 	 * @return array{paths: string[], tags: string[]}|null
 	 */
-	public static function for_post( WP_Post $post, string $reason, array $own_paths, array $other_term_ids = array() ): ?array {
+	public static function for_post( WP_Post $post, string $reason, array $own_paths, array $other_term_ids = array(), array $children = array() ): ?array {
 		$paths = array_merge( $own_paths, array( '/' ) );
 		if ( 'post' === $post->post_type ) {
 			$posts_page = (int) get_option( 'page_for_posts' );
@@ -190,14 +193,34 @@ final class Resolver {
 			)
 		);
 		$extras = Rules::extras( $post );
+		$kids   = self::child_lists( $children );
 		$lists  = self::clean(
 			array(
-				'paths' => array_merge( $lists['paths'], $extras['paths'] ),
-				'tags'  => array_merge( $lists['tags'], $extras['tags'] ),
+				'paths' => array_merge( $lists['paths'], $kids['paths'], $extras['paths'] ),
+				'tags'  => array_merge( $lists['tags'], $kids['tags'], $extras['tags'] ),
 			)
 		);
 		$lists  = apply_filters( 'perfheadless_change', $lists, $reason, $post );
 		return self::finish( $lists );
+	}
+
+	/**
+	 * The new and old paths and the tag of the first 20 moved descendants (F12), after the post's own lists.
+	 *
+	 * @param array<int, array{0: int, 1: string, 2: string}> $children Id, before, after.
+	 * @return array{paths: string[], tags: string[]}
+	 */
+	private static function child_lists( array $children ): array {
+		$lists = array(
+			'paths' => array(),
+			'tags'  => array(),
+		);
+		foreach ( array_slice( $children, 0, self::MAX_CHILDREN ) as $child ) {
+			$lists['paths'][] = $child[2];
+			$lists['paths'][] = $child[1];
+			$lists['tags'][]  = 'post-' . $child[0];
+		}
+		return $lists;
 	}
 
 	/**
