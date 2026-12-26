@@ -14,6 +14,8 @@ use Performant\HeadlessToolkit\Lifecycle;
 use Performant\HeadlessToolkit\Redirects\Map;
 use Performant\HeadlessToolkit\Redirects\Store;
 use Performant\HeadlessToolkit\Secret;
+use Performant\HeadlessToolkit\Status;
+use Performant\HeadlessToolkit\Connection;
 use WP_UnitTestCase;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- our own tables.
@@ -280,6 +282,31 @@ class StoreTest extends WP_UnitTestCase {
 		$data = (array) $latest[0]['data'];
 		$this->assertSame( '/hello/', $data['source'] );
 		$this->assertSame( '/moved/', $data['destination'] );
+	}
+
+	public function test_a_term_rename_at_the_real_cap_adds_nothing_logs_and_turns_the_status_amber() {
+		global $wpdb;
+		$values = array();
+		for ( $i = 1; $i <= Store::DEFAULT_CAP; $i++ ) {
+			$values[] = $wpdb->prepare( "(%s, %s, %s, %s, 1, 'auto', 0, %s)", md5( "/s$i" ), "/s$i", "/d$i/", md5( "/d$i/" ), '2026-01-01 00:00:00' );
+		}
+		$wpdb->query( "INSERT INTO {$this->table} (source_hash, source, destination, destination_hash, permanent, origin, object_id, created) VALUES " . implode( ',', $values ) );
+		$cat     = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$watcher = new Watcher();
+		$watcher->register();
+		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+		$watcher->flush();
+		remove_action( 'shutdown', array( $watcher, 'flush' ), 5 );
+
+		$this->assertSame( 5000, $this->row_count() );
+		$latest = Events::latest( 1 );
+		$this->assertSame( 'redirect', $latest[0]['type'] );
+		$data = (array) $latest[0]['data'];
+		$this->assertSame( '/category/news/', $data['source'] );
+		$this->assertSame( '/category/latest/', $data['destination'] );
+		$header = ( new Status( new Connection( new Secret() ) ) )->header();
+		$this->assertSame( 'amber', $header['colour'] );
+		$this->assertSame( '5,000 redirects is the limit. New ones are not being added.', $header['text'] );
 	}
 
 	public function test_a_rename_onto_a_stored_source_frees_a_row() {

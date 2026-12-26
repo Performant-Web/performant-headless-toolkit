@@ -7,6 +7,7 @@
 
 namespace Performant\HeadlessToolkit\Tests\Redirects;
 
+use Performant\HeadlessToolkit\Changes\Watcher;
 use Performant\HeadlessToolkit\Connection;
 use Performant\HeadlessToolkit\Core\Settings;
 use Performant\HeadlessToolkit\Lifecycle;
@@ -198,5 +199,18 @@ class MapTest extends LabTestCase {
 		list( $ours, $tables ) = $this->count_queries( fn() => ( new Map() )->serve( new \WP_REST_Request( 'GET', '/performant-headless/v1/redirects' ) ) );
 		$this->assertLessThanOrEqual( 2, $ours );
 		$this->assertSame( 0, $tables );
+	}
+
+	public function test_a_term_rename_puts_the_old_address_in_the_stored_list() {
+		$cat     = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$watcher = new Watcher();
+		$watcher->register();
+		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+		$watcher->flush();
+		remove_action( 'shutdown', array( $watcher, 'flush' ), 5 );
+
+		$list = json_decode( (string) get_option( Map::MAP_OPTION ), true );
+		$this->assertSame( '/category/latest/', $list['redirects']['/category/news']['destination'] );
+		$this->assertTrue( $list['redirects']['/category/news']['permanent'] );
 	}
 }
