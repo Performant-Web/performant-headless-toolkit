@@ -56,6 +56,9 @@ test.describe( 'Preview', () => {
 	test( 'block editor: a published post with unsaved changes', async ( { admin, editor, page } ) => {
 		await admin.createNewPost( { title: 'Old' } );
 		await editor.publishPost();
+		// The preview lays the editor's autosave over the post only when it is newer, in whole seconds (WordPress's own rule).
+		// Without this, an autosave made in the second of the publish looks the same age and the preview shows 'Old'.
+		await page.waitForTimeout( 1100 );
 		await editor.canvas.getByRole( 'textbox', { name: 'Add title' } ).fill( 'New' );
 		const tab = await previewInNewTab( page );
 		const { status, body } = await answer( tab );
