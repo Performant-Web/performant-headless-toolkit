@@ -56,16 +56,18 @@ final class Store {
 	/**
 	 * Record the path changes of a request, in order (SPEC F4 "Recorded automatically").
 	 *
-	 * @param array<int, array{0: int, 1: string, 2: string}> $moves Post id, old path, new path.
+	 * @param array<int, array{0: int, 1: string, 2: string}> $moves    Post id, old path, new path.
+	 * @param array<int, array{0: int, 1: string, 2: string}> $children Moves of child pages (F12), recorded after, in four queries however many.
 	 */
-	public function record_moves( array $moves ): void {
-		if ( ! $moves || ! Lifecycle::ensure() ) {
+	public function record_moves( array $moves, array $children = array() ): void {
+		if ( ( ! $moves && ! $children ) || ! Lifecycle::ensure() ) {
 			return;
 		}
 		$changed = false;
 		foreach ( $moves as $move ) {
 			$changed = $this->record_move( (int) $move[0], (string) $move[1], (string) $move[2] ) || $changed;
 		}
+		$changed = ( $children && $this->record_batch( $children ) ) || $changed;
 		if ( $changed ) {
 			Map::rebuild();
 		}
@@ -89,6 +91,91 @@ final class Store {
 		}
 
 		return $this->upsert_auto( $post_id, $moved_from, $moved_to, $from ) || $changed;
+	}
+
+	/**
+	 * F4's steps 1 to 3 for many moves at once: one delete, one update, one read, one insert.
+	 * The moves must not depend on each other (child pages of one page). True when a row changed.
+	 *
+	 * @param array<int, array{0: int, 1: string, 2: string}> $moves Post id, old path, new path.
+	 */
+	private function record_batch( array $moves ): bool {
+		global $wpdb;
+		$table = Lifecycle::table( 'perfheadless_redirects' );
+		$rows  = array();
+		foreach ( $moves as $move ) {
+			$from = self::source( (string) $move[1] );
+			if ( '' !== $from && '' !== (string) $move[2] && self::source( (string) $move[2] ) !== $from ) {
+				$rows[ md5( $from ) ] = array( (int) $move[0], $from, (string) $move[2], (string) $move[1] );
+			}
+		}
+		if ( ! $rows ) {
+			return false;
+		}
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders -- our own table; the SQL is built from placeholders only.
+		$new_hashes = array();
+		$old_hashes = array();
+		$set_dest   = '';
+		$set_hash   = '';
+		$args       = array();
+		$hash_args  = array();
+		foreach ( $rows as $row ) {
+			$new_hashes[] = md5( self::source( $row[2] ) );
+			$old_hash     = self::destination_hash( $row[3] );
+			$old_hashes[] = $old_hash;
+			$set_dest    .= ' WHEN %s THEN %s';
+			$args[]       = $old_hash;
+			$args[]       = $row[2];
+			$set_hash    .= ' WHEN %s THEN %s';
+			$hash_args[]  = $old_hash;
+			$hash_args[]  = self::destination_hash( $row[2] );
+		}
+		$in      = implode( ',', array_fill( 0, count( $rows ), '%s' ) );
+		$deleted = (int) $wpdb->query( $wpdb->prepare( "DELETE FROM %i WHERE source_hash IN ({$in})", array_merge( array( $table ), $new_hashes ) ) );
+		$moved   = (int) $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE %i SET destination = CASE destination_hash{$set_dest} END, destination_hash = CASE destination_hash{$set_hash} END WHERE destination_hash IN ({$in})",
+				array_merge( array( $table ), $args, $hash_args, $old_hashes )
+			)
+		);
+		// The rows that exist and the row count in one read.
+		$known = $wpdb->get_results( $wpdb->prepare( "SELECT source_hash AS k FROM %i WHERE source_hash IN ({$in}) UNION ALL SELECT CONCAT('#', COUNT(*)) FROM %i", array_merge( array( $table ), array_keys( $rows ), array( $table ) ) ), ARRAY_N );
+		$total = 0;
+		$exist = array();
+		foreach ( (array) $known as $found ) {
+			if ( '#' === substr( $found[0], 0, 1 ) ) {
+				$total = (int) substr( $found[0], 1 );
+			} else {
+				$exist[ $found[0] ] = true;
+			}
+		}
+		$room    = max( 0, self::cap() - $total );
+		$values  = array();
+		$refused = null;
+		foreach ( $rows as $hash => $row ) {
+			if ( ! isset( $exist[ $hash ] ) && $room-- <= 0 ) {
+				$refused = $refused ?? $row;
+				continue;
+			}
+			$values[] = $wpdb->prepare( "(%s,%s,%s,%s,1,'auto',%d,%s)", $hash, $row[1], $row[2], self::destination_hash( $row[2] ), $row[0], gmdate( 'Y-m-d H:i:s' ) );
+		}
+		if ( $values ) {
+			$wpdb->query( $wpdb->prepare( 'INSERT INTO %i (source_hash, source, destination, destination_hash, permanent, origin, object_id, created) VALUES ', $table ) . implode( ',', $values ) . ' ON DUPLICATE KEY UPDATE source = VALUES(source), destination = VALUES(destination), destination_hash = VALUES(destination_hash), permanent = 1, origin = \'auto\', object_id = VALUES(object_id), created = VALUES(created)' );
+		}
+		// phpcs:enable
+		if ( $refused ) {
+			Events::record(
+				'redirect',
+				array(
+					'source'      => $refused[3],
+					'destination' => $refused[2],
+				),
+				'warning',
+				'Redirect not added: the redirect limit is reached.'
+			);
+		}
+
+		return $deleted > 0 || $moved > 0 || (bool) $values;
 	}
 
 	/**
