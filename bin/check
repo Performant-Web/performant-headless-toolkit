@@ -295,6 +295,14 @@ check_e2e() {
 # load makes no more queries with the plugin active than without it. Measured
 # with `wp profile stage` (all stages' queries), twice each way after a warm-up
 # load, taking the lower count. Our plugin is re-activated however it ends.
+#
+# Action Scheduler deletes action_scheduler_migration_status on every
+# deactivate_plugin, and while it isn't `complete` a load may schedule the
+# migration on wp_loaded (Controller->schedule_migration(), 6 queries, plus
+# maybe_hook_migration(), 1). So before each side's warm-up the step sets it
+# to `complete` and runs due cron once, and puts back its starting value (or
+# deletes it) on exit. budget.log has each load's stage rows and, per side,
+# the hooks that made queries.
 check_budget() {
 	local line
 	# shellcheck disable=SC2016 # expands inside the stack
@@ -306,14 +314,28 @@ check_budget() {
 	step budget budget.log 'set -e
 		w() { runuser -u www-data -- wp "$@"; }
 		net=""; [ "$(w eval "echo is_multisite() ? 1 : 0;")" = 1 ] && net=--network
-		queries() { w profile stage --fields=stage,query_count --format=csv | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"; }
+		queries() {
+			rows=$(w profile stage --fields=stage,query_count --format=csv)
+			echo "$rows" >&2
+			echo "$rows" | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"
+		}
 		lower() { a=$(queries); b=$(queries); [ "$a" -le "$b" ] && echo "$a" || echo "$b"; }
-		trap "w plugin activate performant-headless-toolkit $net --quiet" EXIT
-		queries >/dev/null
+		hooks() { w profile hook --all --spotlight --fields=callback,location,query_count --format=csv >&2; }
+		as=action_scheduler_migration_status
+		had=0; start=$(w option get $as 2>/dev/null) && had=1
+		restore() {
+			w plugin activate performant-headless-toolkit $net --quiet
+			if [ "$had" = 1 ]; then w option update $as "$start" --quiet; else w option delete $as --quiet >/dev/null 2>&1 || true; fi
+		}
+		trap restore EXIT
+		settle() { w option update $as complete --quiet; w cron event run --due-now --quiet >/dev/null 2>&1 || true; queries >/dev/null; }
+		settle
 		on=$(lower)
+		hooks
 		w plugin deactivate performant-headless-toolkit $net --quiet
-		queries >/dev/null
+		settle
 		off=$(lower)
+		hooks
 		echo "front-end queries: active $on, inactive $off"
 		[ "$on" -le "$off" ]'
 	line="$(grep -m1 '^front-end queries:' "$LOGS/budget.log" || tail -n1 "$LOGS/budget.log")"
