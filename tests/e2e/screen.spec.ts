@@ -94,6 +94,8 @@ test.describe( 'Status header (F6)', () => {
 	} );
 
 	test( 'the amber line for the redirect limit, connected or not', async ( { admin, page, requestUtils } ) => {
+		// A redirect left by an earlier spec would make the add answer 409 (the cap is 1 here), so start empty.
+		testsCli( `wp eval 'global $wpdb; $wpdb->query( "DELETE FROM " . $wpdb->prefix . "perfheadless_redirects" );'` );
 		testsCli( 'mkdir -p wp-content/mu-plugins' );
 		testsCli( `printf '%s' "<?php add_filter( 'perfheadless_max_redirects', fn() => 1 );" > ${ CAP_MU }` );
 		try {

@@ -18,6 +18,7 @@ const REST: string[] = [
 	'/performant-headless/v1/preview',
 	'/performant-headless/v1/redirects',
 	'/performant-headless/v1/redirects/(?P<id>\\d+)',
+	'/performant-headless/v1/rules',
 	'/performant-headless/v1/changes',
 	'/performant-headless/v1/changes/retry',
 ];
@@ -56,6 +57,8 @@ test.describe( 'Org pain suite: our entry points', () => {
 		[ 'POST', '/wp-json/performant-headless/v1/settings?keep_data=true' ],
 		[ 'POST', '/wp-json/performant-headless/v1/redirects' ],
 		[ 'DELETE', '/wp-json/performant-headless/v1/redirects/1' ],
+		[ 'GET', '/wp-json/performant-headless/v1/rules' ],
+		[ 'PUT', '/wp-json/performant-headless/v1/rules' ],
 		[ 'POST', '/wp-json/performant-headless/v1/changes' ],
 		[ 'POST', '/wp-json/performant-headless/v1/changes/retry' ],
 	];
