@@ -108,4 +108,64 @@ class FixtureTest extends WP_UnitTestCase {
 		$this->assertFalse( get_term_by( 'slug', 'lab-news', 'category' ) );
 		$this->assertFalse( get_term_by( 'slug', 'lab-guides', 'category' ) );
 	}
+
+	public function test_running_twice_leaves_one_of_each_v02_extra() {
+		$this->fixture();
+		$ids = $this->fixture();
+
+		$about = get_posts(
+			array(
+				'post_type'   => 'page',
+				'name'        => 'about',
+				'post_status' => 'any',
+			)
+		);
+		$this->assertCount( 1, $about );
+		$this->assertSame( $ids['about'], $about[0]->ID );
+		$this->assertSame( $ids['about'], (int) get_post( $ids['team'] )->post_parent );
+		$this->assertSame( $ids['team'], (int) get_post( $ids['jo'] )->post_parent );
+		$this->assertSame( 'about/team/jo', get_page_uri( $ids['jo'] ) );
+
+		$this->assertSame( 'hello-world', get_post( $ids['renamed_post'] )->post_name );
+		$this->assertSame( array( 'hello' ), get_post_meta( $ids['renamed_post'], '_wp_old_slug', false ) );
+
+		$this->assertFalse( get_term_by( 'slug', 'news', 'category' ) );
+		$this->assertSame( $ids['renamed_term'], get_term_by( 'slug', 'latest', 'category' )->term_id );
+		$latest = get_terms(
+			array(
+				'taxonomy'   => 'category',
+				'slug'       => 'latest',
+				'hide_empty' => false,
+			)
+		);
+		$this->assertCount( 1, $latest );
+	}
+
+	public function test_the_draft_has_an_author_a_featured_image_and_two_categories() {
+		$this->fixture();
+		$ids   = $this->fixture();
+		$draft = get_post( $ids['draft'] );
+		$this->assertSame( 'draft', $draft->post_status );
+		$this->assertSame( $ids['author'], (int) $draft->post_author );
+		$this->assertSame( $ids['image'], (int) get_post_thumbnail_id( $draft ) );
+		$this->assertSame( 'attachment', get_post_type( $ids['image'] ) );
+		$this->assertCount( 2, wp_get_post_categories( $ids['draft'] ) );
+		$drafts = get_posts(
+			array(
+				'name'        => 'lab-draft',
+				'post_status' => 'draft',
+			)
+		);
+		$this->assertCount( 1, $drafts );
+	}
+
+	public function test_remove_deletes_the_v02_extras_too() {
+		$ids = $this->fixture();
+		\perfheadless_fixture_headless( true );
+		foreach ( array( 'about', 'team', 'jo', 'renamed_post', 'draft', 'image' ) as $key ) {
+			$this->assertNull( get_post( $ids[ $key ] ), $key );
+		}
+		$this->assertFalse( get_term_by( 'slug', 'latest', 'category' ) );
+		$this->assertFalse( get_user_by( 'login', 'lab-author' ) );
+	}
 }

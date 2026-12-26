@@ -1,5 +1,6 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
-import { wpCli } from './utils/debug-log';
+import { wpCli, testsCli } from './utils/debug-log';
+import { headlessFixture } from './utils/fixture';
 import { submitLoginForm } from './utils/login';
 
 // SPEC F6 (§12 permissions.spec): every admin route of ours (the screen's tabs and the REST routes the
@@ -57,5 +58,35 @@ test.describe( 'Permissions (F6)', () => {
 		} finally {
 			wpCli( 'user delete e2e_perm_sub --yes' );
 		}
+	} );
+
+	test( 'F10: _embed on the preview route embeds three links for a good token and nothing for a bad one', async ( { browser, baseURL, requestUtils } ) => {
+		const { draft } = headlessFixture();
+		await requestUtils.setupRest();
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/performant-headless/v1/connection',
+			data: { frontend_url: `${ baseURL }/lab-frontend`, secret: 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEF0123456789abcdefghijkl', preview_on: true },
+		} );
+		const token = testsCli(
+			`wp eval 'echo ( new Performant\\HeadlessToolkit\\Preview\\Token() )->make( ${ draft }, 1 );'`
+		).trim();
+		expect( token, 'a token was made' ).not.toBe( '' );
+		const context = await browser.newContext( { baseURL, storageState: { cookies: [], origins: [] } } );
+		const route = '/performant-headless/v1/preview';
+
+		const good = await context.request.get( rest( route ), { params: { token, _embed: '1' } } );
+		expect( good.status() ).toBe( 200 );
+		const text = await good.text();
+		const body = JSON.parse( text );
+		expect( Object.keys( body.post._embedded ).sort() ).toEqual( [ 'author', 'wp:featuredmedia', 'wp:term' ] );
+		expect( text ).not.toMatch( /"email"/ );
+		expect( text ).not.toContain( 'lab-author@example.test' );
+
+		const bad = await context.request.get( rest( route ), { params: { token: token + 'x', _embed: '1' } } );
+		expect( bad.status() ).toBe( 401 );
+		expect( await bad.text() ).not.toContain( '_embedded' );
+		await context.close();
+		testsCli( 'wp option delete perfheadless_settings perfheadless_secret perfheadless_state' );
 	} );
 } );

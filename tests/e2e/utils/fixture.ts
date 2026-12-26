@@ -9,6 +9,14 @@ export type HeadlessFixture = {
 	page: number;
 	child_page: number;
 	post_types: string[];
+	about: number;
+	team: number;
+	jo: number;
+	renamed_post: number;
+	renamed_term: number;
+	author: number;
+	image: number;
+	draft: number;
 };
 
 /** Create the fixture if it is missing and return its ids. Running it again creates nothing. */
