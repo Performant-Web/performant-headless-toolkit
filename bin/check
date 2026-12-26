@@ -11,8 +11,10 @@
 #                        in --full, but only the Playwright specs changed
 #                        against the base; the whole suite runs nightly
 #   bin/check --full     everything: ESLint on assets/js/, PHPUnit single site
-#                        and multisite, the query budget (wp profile), Plugin
-#                        Check on the distributable, every Playwright spec
+#                        and multisite, the large-fixture group (query counts
+#                        always; the three server times only in dev-nightly),
+#                        the query budget (wp profile), Plugin Check on the
+#                        distributable, every Playwright spec
 #   bin/check --baselines
 #                        writes the screenshot baselines that no longer match, or
 #                        are missing, then runs those specs again to prove them
@@ -218,13 +220,24 @@ check_phpunit() {
 		report FAIL "$name" "didn't run as multisite" "$SECS"
 		return 0
 	fi
-	if [ "$STATUS" = 0 ]; then
+	if [ "$STATUS" = 0 ] && [[ "$options" == *"--group "* ]] && [[ "$counts" == "No tests executed"* ]]; then
+		report FAIL "$name" "no tests ran: is the group still excluded?" "$SECS"
+	elif [ "$STATUS" = 0 ]; then
 		report PASS "$name" "${counts:-done}" "$SECS"
 	else
 		first="$(grep -m1 -E '^1\) ' "$LOGS/$log" | cut -c4- || true)"
 		where="$(grep -m1 -E '^tests/[^ ]+:[0-9]+$' "$LOGS/$log" || true)"
 		report FAIL "$name" "${counts:-$(tail -n1 "$LOGS/$log")}; first: ${first:-?} ${where}" "$SECS"
 	fi
+}
+
+# The 5,000-row fixture tests (SPEC section 10): phpunit.xml.dist leaves the
+# `large` group out of every other run. The times are asserted only when
+# PERFHEADLESS_NIGHTLY=1, which only the nightly sets.
+check_large() {
+	local env=""
+	[ "${GITHUB_WORKFLOW:-}" = dev-nightly ] && env="PERFHEADLESS_NIGHTLY=1"
+	check_phpunit "PHPUnit large" phpunit-large.log "$env" "" "--group large"
 }
 
 # In CI the job log is all the developer and the lead can read: their sandboxes
@@ -416,6 +429,7 @@ main() {
 		check_eslint assets/js/
 		check_phpunit "PHPUnit" phpunit.log ""
 		check_phpunit "PHPUnit multisite" phpunit-multisite.log "WP_MULTISITE=1"
+		if [ "$MODE" = full ]; then check_large; fi
 		check_budget
 		check_plugin_check
 		if [ "$MODE" = gate ]; then check_e2e_changed; else check_e2e; fi
