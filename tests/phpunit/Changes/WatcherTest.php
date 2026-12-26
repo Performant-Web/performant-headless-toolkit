@@ -331,20 +331,64 @@ class WatcherTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'term-' . $cat, 'tax-category' ), json_decode( $rows[0]['tags'], true ) );
 	}
 
-	public function test_a_description_change_and_a_deleted_term_add_no_redirect() {
+	public function test_a_description_change_adds_no_redirect() {
 		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
 		$this->flush();
 		$this->clear();
 		wp_update_term( $cat, 'category', array( 'description' => 'About' ) );
 		$this->flush();
 		$this->assertSame( array(), $this->redirect_rows() );
-		$this->clear();
-		wp_update_term( $cat, 'category', array( 'slug' => 'latest' ) );
+	}
+
+	public function test_deleting_a_term_keeps_its_row_and_leaves_a_post_row_alone() {
+		global $wpdb;
+		$redirects = Lifecycle::table( 'perfheadless_redirects' );
+		$wpdb->insert(
+			$redirects,
+			array(
+				'source_hash'      => md5( '/hello' ),
+				'source'           => '/hello',
+				'destination'      => '/hi/',
+				'destination_hash' => md5( '/hi/' ),
+				'permanent'        => 1,
+				'origin'           => 'auto',
+				'object_id'        => 123,
+				'created'          => gmdate( 'Y-m-d H:i:s' ),
+			)
+		);
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
 		$this->flush();
 		$this->clear();
+		$this->rename_term( $cat, 'latest' );
+		$before = $this->redirect_rows();
+		$this->assertSame( array( '0', '123' ), array_column( $before, 'object_id' ) );
+
 		wp_delete_term( $cat, 'category' );
 		$this->flush();
-		$this->assertCount( 1, $this->redirect_rows() );
+		$this->assertSame( $before, $this->redirect_rows() );
+	}
+
+	public function test_a_term_of_a_non_public_taxonomy_adds_no_redirect() {
+		register_taxonomy( 'secret', 'post', array( 'public' => false, 'rewrite' => array( 'slug' => 'secret' ) ) );
+		Resolver::flush();
+		$term = self::factory()->term->create( array( 'taxonomy' => 'secret', 'slug' => 'a' ) );
+		$this->flush();
+		$this->clear();
+		wp_update_term( $term, 'secret', array( 'slug' => 'b' ) );
+		$this->flush();
+		unregister_taxonomy( 'secret' );
+		Resolver::flush();
+		$this->assertSame( array(), $this->redirect_rows() );
+	}
+
+	public function test_a_term_rename_is_recorded_with_the_list_not_published() {
+		Settings::update( array( 'redirects_on' => false ) );
+		$this->assertSame( 404, rest_do_request( new \WP_REST_Request( 'GET', '/performant-headless/v1/redirects' ) )->get_status() );
+		$cat = self::factory()->category->create( array( 'slug' => 'news' ) );
+		$this->flush();
+		$this->clear();
+		$this->rename_term( $cat, 'latest' );
+		$this->assertSame( array( '/category/news' ), array_column( $this->redirect_rows(), 'source' ) );
 	}
 
 	public function test_a_moved_hierarchical_term_redirects_only_itself() {
