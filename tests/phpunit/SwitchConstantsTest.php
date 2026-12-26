@@ -230,6 +230,24 @@ class SwitchConstantsTest extends LabTestCase {
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
 	 */
+	public function test_a_false_constant_with_the_stored_switch_on_makes_no_redirect(): void {
+		define( 'PERFHEADLESS_PUBLIC_REDIRECT_ON', false );
+		$this->connect();
+		update_option( Settings::OPTION, array_merge( Settings::get(), array( 'public_redirect_on' => true ) ) );
+		$this->assertTrue( Settings::get()['public_redirect_on'] );
+		wp_sitemaps_get_server()->register_rewrites();
+		$this->go_to( '/hello/' );
+		$_SERVER['REQUEST_URI'] = '/hello/';
+		wp_set_current_user( 0 );
+		$this->assertNull( ( new \Performant\HeadlessToolkit\PublicRedirect() )->target() );
+	}
+
+	/**
+	 * A case in its own process.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
 	public function test_rest_refuses_an_owned_switch(): void {
 		define( 'PERFHEADLESS_REFRESH_ON', true );
 		global $wp_rest_server;
@@ -299,14 +317,40 @@ class SwitchConstantsTest extends LabTestCase {
 	 * @preserveGlobalState disabled
 	 */
 	public function test_a_front_end_page_with_no_constant_runs_no_plugin_query(): void {
-		global $wpdb;
 		$this->connect();
-		$before     = $wpdb->num_queries;
 		$connection = $this->connection();
-		$connection->is_active( 'refresh' );
-		SwitchConstants::owned();
-		foreach ( array_slice( $wpdb->queries ?? array(), $before ) as $q ) {
-			$this->assertStringNotContainsString( 'perfheadless_changes', $q[0] );
+		$sql        = $this->sql_during(
+			function () use ( $connection ) {
+				wp_set_current_user( 0 );
+				$this->go_to( '/hello/' );
+				foreach ( array( 'preview', 'refresh', 'redirects', 'public_redirect' ) as $feature ) {
+					$connection->is_active( $feature );
+				}
+				SwitchConstants::owned();
+			}
+		);
+		$this->assertNotEmpty( $sql, 'Positive control: the collector sees the page queries.' );
+		$this->assertStringNotContainsString( 'perfheadless_', implode( "\n", $sql ) );
+	}
+
+	/**
+	 * The SQL run while $run executes, through the 'query' filter ($wpdb->queries needs SAVEQUERIES, which PHPUnit does not define).
+	 *
+	 * @param callable $run The code to run.
+	 * @return string[]
+	 */
+	private function sql_during( callable $run ): array {
+		$seen    = array();
+		$collect = function ( $query ) use ( &$seen ) {
+			$seen[] = (string) $query;
+			return $query;
+		};
+		add_filter( 'query', $collect );
+		try {
+			$run();
+		} finally {
+			remove_filter( 'query', $collect );
 		}
+		return $seen;
 	}
 }
