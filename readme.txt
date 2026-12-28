@@ -61,6 +61,9 @@ The example files for the App Router (the revalidate route and its signature che
 
 == Changelog ==
 
+= Unreleased =
+* Release checks: the zip passes Plugin Check in every category, with no errors, and leaves out the internal review notes.
+
 = 0.1.0 =
 * First release. Connect a Next.js frontend with a shared secret, then use Test connection to check both ends.
 * Refresh: when public content changes, the frontend is told which pages and tags changed, so it can show the new version. Saving never waits for the frontend; a background job sends the changes.

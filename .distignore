@@ -41,6 +41,10 @@ docker
 # stay out of it until the Connection tab's "Frontend code" section needs them.
 examples
 
+# Internal review notes and the screenshots behind them; not part of the plugin.
+docs/release-read.md
+docs/screenshots
+
 # The developer run checks out the factory and writes sandbox stubs next to the plugin;
 # Plugin Check builds the dist from the live checkout (Fable as Developer, 12-14).
 _factory/
