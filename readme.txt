@@ -11,9 +11,7 @@ Preview drafts, refresh changed pages and keep old links working on a headless N
 
 == Description ==
 
-Performant Headless Toolkit is in development and not yet released.
-
-To connect your frontend, open Tools → Headless Toolkit. Enter the frontend's address, save a secret (use Generate, or run `openssl rand -hex 32`), and put the same value in the frontend's environment as PERFORMANT_HEADLESS_SECRET. Then use Test connection to check both ends. Nothing is sent until you switch a feature on.
+To connect your frontend, open Tools → Headless Toolkit. Enter the frontend's address, save a secret (use Generate, or run `openssl rand -hex 32`), and put the same value in the frontend's environment as PERFORMANT_HEADLESS_SECRET. Then use Test connection to check both ends. Nothing is sent until you switch a feature on or press Test connection.
 
 == External services ==
 
@@ -25,7 +23,7 @@ The test call: only after you press Test connection (or run `wp performant-headl
 
 Preview: while "Preview" is on, an editor who presses Preview is sent to your frontend's preview route with a link that opens that one draft for 15 minutes. Your frontend then reads the draft from `GET /wp-json/performant-headless/v1/preview` with that link's token; without a valid token it gets only an error.
 
-Visitors: while "Send visitors to the frontend" is on, a visitor of the WordPress address is sent to the same path and query on your frontend (302). Your frontend then sees that browser's request, as any site does.
+Visitors: while "Send visitors to the frontend" is on, a visitor of the WordPress address is sent to the same path and query on your frontend (302 by default). Your frontend then sees that browser's request, as any site does.
 
 The redirect list: while "Publish the list of old and new addresses" is on, `GET /wp-json/performant-headless/v1/redirects` gives anyone the old and new addresses of public pages and the redirects you added.
 
@@ -43,7 +41,7 @@ A security plugin, or any plugin that closes the REST API to logged-out requests
 
 = How do I set up previews on my frontend? =
 
-Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and copy `app/api/draft/route.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository. The route reads the draft with the preview link's token, keeps the token in an HTTP-only cookie until the link expires, switches Draft Mode on, and sends the editor to the page's path.
+Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and copy `app/api/draft/route.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository. The example files are not in the plugin's zip. The route reads the draft with the preview link's token, keeps the token in an HTTP-only cookie until the link expires, switches Draft Mode on, and sends the editor to the page's path.
 
 = How do I send old addresses to the new ones on my frontend? =
 
@@ -64,33 +62,24 @@ The example files for the App Router (the revalidate route and its signature che
 == Changelog ==
 
 = 0.1.0 =
-* Previews: add `&_embed=1` to the preview request to get the post's author, featured image and terms in the same answer, as the previewing editor may see them.
-* When a page's address changes, its public child pages get redirects too (200 at most, filter `perfheadless_max_children`), and their addresses are refreshed.
-* A "Paths and tags" tab: extra paths and tags per post type, with placeholders and an example for your newest post.
-* Admin tables read at 390 px: each cell is labelled with its column, the Refresh a path field fits the screen, and the Secret hint shows its command as plain text.
-* Admin tables at 390 px: the first heading stays visible, so the other headings no longer hide.
-* The foot of the screen on every tab: "Keep data when the plugin is deleted" and a Copy diagnostics block to paste when you ask for help (no frontend address, no secret, no paths or tokens), also in Site Health → Info. `POST /settings` sets Keep data.
-* In development.
-* WP-CLI: `performant-headless redirects import-old-slugs [--dry-run]` adds a redirect for each old slug WordPress stores for published posts.
-* readme: External services lists every call and route.
-* Examples: `proxy.ts` sends old addresses to their new ones from the published redirect list (307 or 308), with a Node test of the redirect reader.
-* Readme: say that the preview link carries the editor's user id.
-* Two admin REST routes: a hand-made refresh of chosen paths and tags (or everything), sent at once, and Retry for failed changes.
-* Activation creates the plugin's tables (changes, redirects, event log); uninstall removes everything it stored, keeping the tables only with "Keep data". Multisite: each site gets its own tables.
-* Changes are sent by a background job (up to 5 batches or 20 seconds a run, then it starts itself again); a daily job removes finished changes older than 30 days. Activation schedules the daily job; deactivation and uninstall stop the jobs, and uninstall deletes the plugin's rows from Action Scheduler's tables.
-* A save never waits for the frontend: after the response has gone the changes are sent in that same request, and where the response cannot be ended early (or on a bulk import or a very large save) the background job sends them.
-* WP-CLI: `performant-headless cleanup --network` removes the plugin's data from every site of a network.
-* Tools → Headless Toolkit has an Activity tab: the changes newest first, 50 a page, filtered by state; it opens first once the site is connected. While refresh is on it has Refresh everything, Refresh a path and Retry buttons, and the status line for failed changes links to them with Retry all.
-* The Activity tab shows the title of a trashed post, and of a post whose type is excluded from search, instead of "(deleted)".
-* The status header turns amber when changes could not be sent to the frontend (with a link to them and Retry all), or when the frontend isn't answering and changes are waiting to be sent.
-* Tools → Headless Toolkit has a Redirects tab: the redirects newest first, 50 a page, searchable by source, with Delete and a form to add one (works without JavaScript).
-* With "Send visitors to the frontend" on, a visitor of the WordPress address is sent to the same page on your frontend (302). Editors, feeds, robots.txt, sitemaps, files, wp-admin, and non-page requests stay on WordPress; filters `perfheadless_public_redirect` and `perfheadless_public_redirect_status` adjust it.
-* The frontend can ask WordPress for a draft: `GET /performant-headless/v1/preview?token=` answers a valid preview link with the post as its editor sees it (the editor's newer autosave included) and the path it will have; anything else gets a plain error, and nothing is shown without a valid link.
-* The frontend can read the redirect list: `GET /performant-headless/v1/redirects` answers anyone while redirects are switched on, with an ETag and a 304 for an unchanged list. The list is rebuilt after any change to the redirects (and on activation when some are kept) and the frontend is told when it changes.
-* When a published page's address changes, a permanent redirect from the old address to the new one is recorded (whether or not the site is connected), without chains or loops; deleting a post for good removes its automatic redirects. At most 5,000 redirects (filter `perfheadless_max_redirects`); one over the limit is skipped and noted in the event log, and the status header says the limit is reached.
-* Examples: the Next.js draft handler (`app/api/draft/route.ts`) and the preview reader in `lib/performant-headless.ts`, with a Node test.
-* Admins can add and delete redirects through `POST /performant-headless/v1/redirects` and `DELETE /performant-headless/v1/redirects/<id>`.
-* Previews: an editor who previews a post of a type shown in the REST API is sent to the frontend's preview route with a signed link that works for 15 minutes, for that post only. Nothing is stored.
-* WP-CLI: `wp performant-headless status`, `test`, `refresh [<path>…] [--tag=<tag>…] [--all]`, `list [--state=<state>] [--format=table|json|csv]`, `retry` and `redirects list|add|delete` and `redirects import <file> [--dry-run]` (a CSV with the header `source,destination,permanent`; rows that fail the redirect rules or repeat a source are skipped and listed with their line number; the list is rebuilt once). Exit 0 on success, 1 when a call failed, the site is not connected, refresh is off or a table is missing, 2 for a refused argument; nothing prints the secret.
-* Frontend example for Next.js (App Router): a revalidate route that checks the signature and the time (401), refuses a body that isn't a change (400), and refreshes the paths and tags sent, with a Node test on the same signature fixture as the plugin's.
-* Connection tab: a closed "Frontend code" section shows the example Next.js files, read-only, each with a Copy button. It appears only where the `examples/` folder is present (a source checkout), not in the release zip yet.
+* First release. Connect a Next.js frontend with a shared secret, then use Test connection to check both ends.
+* Refresh: when public content changes, the frontend is told which pages and tags changed, so it can show the new version. Saving never waits for the frontend; a background job sends the changes.
+* A failed change is retried after 1 minute, 5 minutes, 30 minutes and 2 hours. A refusal by the frontend is not retried.
+* Activity tab: the changes newest first, 50 a page, filtered by state, with Refresh everything, Refresh a path and Retry buttons.
+* The status header turns amber when changes could not be sent, or are waiting because the frontend is not answering, with a link to them and Retry all.
+* Paths and tags tab: send extra paths and tags for each post type, with an example for your newest post.
+* Previews: an editor who previews a post is sent to your frontend with a signed link that works for 15 minutes, for that post only. Nothing is stored. The frontend can add `_embed=1` to the preview request to get the post's author, featured image and terms in the same answer.
+* The frontend can ask WordPress for a draft with the preview link's token. A bad or expired token gets an error, and nothing is shown without a valid link.
+* Redirects: when a published page's address changes, a permanent redirect from the old address to the new one is recorded, without chains or loops. When a public category's or tag's address changes, its old address is redirected too. Deleting a post for good removes its automatic redirects. Up to 5,000 redirects are kept; the status header says when the limit is reached.
+* When a page's address changes, its public child pages get redirects too (up to 200 by default), and their addresses are refreshed.
+* Redirects tab: the redirects newest first, 50 a page, searchable by source, with Delete and a form to add one.
+* Redirect list: the frontend can read the list of old and new addresses. An unchanged list answers with an ETag and 304, and the frontend is told when the list changes.
+* Send visitors to the frontend (302 by default): a visitor of your WordPress address is sent to the same page on your frontend. Editors, feeds, robots.txt, sitemaps, files and wp-admin stay on WordPress.
+* The switches can be set in wp-config.php with PERFHEADLESS_PREVIEW_ON, PERFHEADLESS_REFRESH_ON, PERFHEADLESS_REDIRECTS_ON and PERFHEADLESS_PUBLIC_REDIRECT_ON.
+* Connection tab: a "Frontend code" section shows the example Next.js files, read-only, each with a Copy button. It appears only in a source checkout, where the examples folder is present.
+* WP-CLI: status, test, refresh, list, retry, redirects (list, add, delete, import, import-old-slugs) and cleanup --network. The secret is never printed.
+* Copy diagnostics, at the foot of every tab and in Site Health → Info: the facts to paste when you ask for help, with no frontend address, secret, paths or tokens. "Keep data when the plugin is deleted" is on the same screen.
+* Multisite: each site has its own settings, tables and redirects.
+* Activation creates the plugin's tables. Uninstall removes the plugin's options, tables, scheduled jobs and Action Scheduler rows, and always deletes the secret. With "Keep data" ticked, the tables and the event log stay.
+* A daily job removes finished changes and log entries older than 30 days. Deactivation stops the jobs and keeps all data.
+* Admin tables work on a 390 px screen: each cell is labelled with its column.
