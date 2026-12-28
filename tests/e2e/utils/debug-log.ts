@@ -14,6 +14,14 @@ export function testsCli( script: string ): string {
 	return execFileSync( 'npx', [ 'wp-env', 'run', 'tests-cli', 'sh', '-c', script ], options );
 }
 
+/**
+ * Empty one of our tables. Plain `$wpdb`, not our classes: in wp-stack's WP-CLI the plugin may not be
+ * loaded (#200), and `wp eval` of a missing class is a fatal. The tables come from activation.
+ */
+export function truncateTable( name: 'changes' | 'redirects' ): void {
+	testsCli( `wp eval "global \\$wpdb; \\$wpdb->query( 'TRUNCATE TABLE ' . \\$wpdb->prefix . 'perfheadless_${ name }' );"` );
+}
+
 export function clearDebugLog(): void {
 	testsCli( ': > wp-content/debug.log' );
 }

@@ -177,11 +177,17 @@ class ResolverTest extends WP_UnitTestCase {
 			return 'https://cms.example.com/wp';
 		};
 		add_filter( 'pre_option_home', $home, 99 );
+		// Path reads home_url(): a stack (object cache, WP_HOME) that changes it after the option leaves the test with its own home.
+		$home_url = function () {
+			return 'https://cms.example.com/wp';
+		};
+		add_filter( 'home_url', $home_url, 99 );
 		$this->assertSame( '/blog/hello/', Resolver::path( 'https://cms.example.com/wp/blog/hello/' ) );
 		$this->assertSame( '/', Resolver::path( 'https://cms.example.com/wp' ) );
 		$this->assertSame( '/', Resolver::path( 'https://cms.example.com/wp/' ) );
 		$this->assertSame( '', Resolver::path( 'https://other.example.com/wp/x/' ) );
 		remove_filter( 'pre_option_home', $home, 99 );
+		remove_filter( 'home_url', $home_url, 99 );
 		$post = $this->post_in( array(), '%e6%97%a5%e6%9c%ac' );
 		$this->assertSame( wp_parse_url( get_permalink( $post ), PHP_URL_PATH ), Resolver::post_path( $post ) );
 		$this->assertStringContainsString( '%', Resolver::post_path( $post ) );
