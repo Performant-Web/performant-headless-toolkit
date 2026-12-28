@@ -156,6 +156,84 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertNull( Settings::state()['table_error'] );
 	}
 
+	public function test_upgrade_on_a_fresh_site_creates_no_table_and_stores_no_version() {
+		$this->assertFalse( get_option( Lifecycle::VERSION_OPTION ) );
+
+		Lifecycle::upgrade();
+
+		foreach ( Lifecycle::TABLES as $name ) {
+			$this->assertFalse( $this->table_exists( $name ), "$name should wait for ensure()" );
+		}
+		$this->assertFalse( get_option( Lifecycle::VERSION_OPTION ) );
+	}
+
+	public function test_upgrade_on_a_current_site_changes_no_row_and_no_option() {
+		Lifecycle::activate();
+		global $wpdb;
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			$wpdb->prefix . 'perfheadless_redirects',
+			array(
+				'source_hash'      => md5( '/a' ),
+				'source'           => '/a',
+				'destination'      => '/b/',
+				'destination_hash' => md5( '/b/' ),
+				'permanent'        => 1,
+				'origin'           => 'manual',
+				'object_id'        => 0,
+				'created'          => current_time( 'mysql', true ),
+			)
+		);
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			$wpdb->prefix . 'perfheadless_changes',
+			array(
+				'created'     => current_time( 'mysql', true ),
+				'reason'      => 'update',
+				'object_type' => 'post',
+				'object_id'   => 1,
+				'paths'       => '["/a/"]',
+				'state'       => 'queued',
+			)
+		);
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			$wpdb->prefix . 'perfheadless_log',
+			array(
+				'created' => current_time( 'mysql', true ),
+				'type'    => 'send',
+				'level'   => 'info',
+				'message' => 'sent',
+			)
+		);
+		update_option( 'perfheadless_path_rules', array( '/a/' ), false );
+
+		$before = $this->snapshot();
+		foreach ( $before as $rows ) {
+			$this->assertCount( 1, $rows, 'each table must hold the row this test put there' );
+		}
+		$options_before = array(
+			get_option( Settings::OPTION ),
+			get_option( 'perfheadless_path_rules' ),
+			get_option( Lifecycle::VERSION_OPTION ),
+		);
+
+		Lifecycle::upgrade();
+		Lifecycle::upgrade();
+
+		$this->assertSame( $before, $this->snapshot() );
+		$this->assertSame(
+			$options_before,
+			array(
+				get_option( Settings::OPTION ),
+				get_option( 'perfheadless_path_rules' ),
+				get_option( Lifecycle::VERSION_OPTION ),
+			)
+		);
+		$this->assertSame( '1', get_option( Lifecycle::VERSION_OPTION ) );
+	}
+
+	public function test_upgrade_runs_on_admin_init() {
+		$this->assertNotFalse( has_action( 'admin_init', array( Lifecycle::class, 'upgrade' ) ) );
+	}
+
 	public function test_deactivation_unschedules_our_events_and_keeps_everything_else() {
 		Lifecycle::activate();
 		update_option( 'perfheadless_secret', 'x', false );
@@ -428,6 +506,20 @@ class LifecycleTest extends WP_UnitTestCase {
 		}
 		delete_site_option( Lifecycle::CLEANED_OPTION );
 		delete_site_option( 'active_sitewide_plugins' );
+	}
+
+	/**
+	 * Every row of our three tables on the current site, in id order.
+	 *
+	 * @return array<string, array>
+	 */
+	private function snapshot(): array {
+		global $wpdb;
+		$rows = array();
+		foreach ( Lifecycle::TABLES as $name ) {
+			$rows[ $name ] = $wpdb->get_results( 'SELECT * FROM ' . $wpdb->prefix . $name . ' ORDER BY id', ARRAY_A );
+		}
+		return $rows;
 	}
 
 	/**
