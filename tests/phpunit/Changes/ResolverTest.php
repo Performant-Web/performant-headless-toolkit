@@ -172,12 +172,16 @@ class ResolverTest extends WP_UnitTestCase {
 	}
 
 	public function test_path_with_home_subdirectory_and_encoding() {
-		update_option( 'home', 'https://cms.example.com/wp' );
+		// A filter, not update_option(): a stack that defines WP_HOME ignores the option.
+		$home = function () {
+			return 'https://cms.example.com/wp';
+		};
+		add_filter( 'pre_option_home', $home, 99 );
 		$this->assertSame( '/blog/hello/', Resolver::path( 'https://cms.example.com/wp/blog/hello/' ) );
 		$this->assertSame( '/', Resolver::path( 'https://cms.example.com/wp' ) );
 		$this->assertSame( '/', Resolver::path( 'https://cms.example.com/wp/' ) );
 		$this->assertSame( '', Resolver::path( 'https://other.example.com/wp/x/' ) );
-		update_option( 'home', 'http://example.org' );
+		remove_filter( 'pre_option_home', $home, 99 );
 		$post = $this->post_in( array(), '%e6%97%a5%e6%9c%ac' );
 		$this->assertSame( wp_parse_url( get_permalink( $post ), PHP_URL_PATH ), Resolver::post_path( $post ) );
 		$this->assertStringContainsString( '%', Resolver::post_path( $post ) );

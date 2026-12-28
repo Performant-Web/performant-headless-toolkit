@@ -131,7 +131,9 @@ class ConnectionCheckTest extends LabTestCase {
 		// The lab has no relative redirect; the helper's contract is the frontend's own scheme and host.
 		$check = $this->connect();
 		$m     = new \ReflectionMethod( $check, 'redirect_target' );
-		$m->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$m->setAccessible( true );
+		}
 		$this->assertSame( wp_parse_url( Lab::url(), PHP_URL_SCHEME ) . '://' . wp_parse_url( Lab::url(), PHP_URL_HOST ), $m->invoke( $check, '/elsewhere' ) );
 	}
 

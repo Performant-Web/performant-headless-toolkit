@@ -164,7 +164,9 @@ class SendJobTest extends LabTestCase {
 		$this->queue( 300 );
 		Lab::answer( '/api/revalidate', array( '200' ) );
 		$ref = new \ReflectionProperty( $job, 'clock' );
-		$ref->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$ref->setAccessible( true );
+		}
 		$ref->setValue( $job, $clock );
 
 		$this->assertTrue( $job->run( $deadline ) );
