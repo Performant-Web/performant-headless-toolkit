@@ -135,18 +135,25 @@ final class OldSlugs {
 	 * @param string  $slug The old slug.
 	 */
 	private function in_use( WP_Post $post, string $slug ): bool {
+		// Two results at most: the post itself can be one of them, so drop it here rather than
+		// with post__not_in, which the WordPress.org review flags as a slow query.
 		$found = get_posts(
 			array(
 				'name'           => $slug,
 				'post_type'      => $post->post_type,
 				'post_status'    => 'publish',
-				'post__not_in'   => array( $post->ID ),
-				'posts_per_page' => 1,
+				'posts_per_page' => 2,
 				'fields'         => 'ids',
 				'no_found_rows'  => true,
 			)
 		);
 
-		return array() !== $found;
+		foreach ( $found as $id ) {
+			if ( (int) $id !== $post->ID ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 }

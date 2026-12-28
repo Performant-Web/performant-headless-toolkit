@@ -12,7 +12,7 @@ use Performant\HeadlessToolkit\Lifecycle;
 
 defined( 'ABSPATH' ) || exit;
 
-// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- our own table; every value is cast or prepared.
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- our own table; every value is cast or prepared, and an IN list has one %d per id.
 
 /**
  * The outbox of changes waiting for the frontend.
@@ -79,7 +79,7 @@ class Outbox {
 			return 0;
 		}
 		if ( $all ) {
-			$wpdb->query( 'DELETE FROM ' . $this->table() . ' WHERE state IN (' . self::UNSENT . ')' );
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE state IN (' . self::UNSENT . ')', $this->table() ) );
 		}
 		$id = $this->insert( $all ? 'all' : 'manual', 'none', 0, $all ? array( '/' ) : $paths, $all ? array() : $tags );
 		$this->enforce_limits();
@@ -118,20 +118,20 @@ class Outbox {
 		}
 		$table = $this->table();
 		$now   = $this->now();
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET state = 'queued' WHERE state = 'sending' AND claimed < %s", $this->at( -self::STALE_SECS ) ) );
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET state = 'queued' WHERE state = 'sending' AND claimed < %s", $table, $this->at( -self::STALE_SECS ) ) );
 
 		$where = $wpdb->prepare( "(state = 'queued' OR (state = 'waiting' AND next_try <= %s))", $now );
 		if ( null !== $only_id ) {
 			$where .= $wpdb->prepare( ' AND id = %d', $only_id );
 		}
-		$rows = $wpdb->get_results( "SELECT id, paths, tags FROM {$table} WHERE {$where} ORDER BY id ASC LIMIT 200", ARRAY_A );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT id, paths, tags FROM %i WHERE {$where} ORDER BY id ASC LIMIT 200", $table ), ARRAY_A );
 		$ids  = $this->fit( (array) $rows, $max_paths, $max_tags );
 		if ( ! $ids ) {
 			return array();
 		}
-		$list = implode( ',', $ids );
-		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET state = 'sending', claimed = %s WHERE id IN ({$list}) AND state IN ('queued','waiting')", $now ) );
-		$taken = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} WHERE id IN ({$list}) AND state = 'sending' AND claimed = %s ORDER BY id ASC", $now ), ARRAY_A );
+		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		$wpdb->query( $wpdb->prepare( "UPDATE %i SET state = 'sending', claimed = %s WHERE id IN ({$in}) AND state IN ('queued','waiting')", array_merge( array( $table, $now ), $ids ) ) );
+		$taken = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE id IN ({$in}) AND state = 'sending' AND claimed = %s ORDER BY id ASC", array_merge( array( $table ), $ids, array( $now ) ) ), ARRAY_A );
 
 		return array_map( array( $this, 'decode' ), (array) $taken );
 	}
@@ -147,7 +147,7 @@ class Outbox {
 		if ( ! Lifecycle::ensure() ) {
 			return null;
 		}
-		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . $this->table() . ' WHERE id = %d', $id ), ARRAY_A );
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d', $this->table(), $id ), ARRAY_A );
 
 		return $row ? $this->decode( $row ) : null;
 	}
@@ -170,13 +170,13 @@ class Outbox {
 		$list   = implode( ',', $ids );
 		$now    = $this->now();
 		$detail = mb_substr( $detail, 0, 255 );
-		$head   = $wpdb->prepare( 'UPDATE ' . $this->table() . ' SET kind = %s, code = %d, ms = %d, ', $kind, $code, $ms );
+		$head   = $wpdb->prepare( 'UPDATE %i SET kind = %s, code = %d, ms = %d, ', $this->table(), $kind, $code, $ms );
 		$tail   = " WHERE id IN ({$list}) AND state = 'sending'";
 
 		if ( 'ok' === $kind ) {
 			$set = $wpdb->prepare( "state = 'sent', sent = %s, detail = NULL, next_try = NULL", $now );
 		} elseif ( 'retryable' === $kind ) {
-			$set = $wpdb->prepare( 'detail = %s, ', $detail ) . $this->retry_sql();
+			$set = $wpdb->prepare( 'detail = %s, ' . $this->retry_sql(), $detail );
 		} else {
 			$set = $wpdb->prepare( "state = 'failed', detail = %s, next_try = NULL", $detail );
 		}
@@ -247,7 +247,7 @@ class Outbox {
 		if ( ! Lifecycle::ensure() ) {
 			return $counts;
 		}
-		foreach ( (array) $wpdb->get_results( 'SELECT state, COUNT(*) AS n FROM ' . $this->table() . ' GROUP BY state', ARRAY_A ) as $row ) {
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( 'SELECT state, COUNT(*) AS n FROM %i GROUP BY state', $this->table() ), ARRAY_A ) as $row ) {
 			$counts[ $row['state'] ] = (int) $row['n'];
 		}
 
@@ -274,9 +274,9 @@ class Outbox {
 		$per_page = max( 1, $per_page );
 		$where    = in_array( $state, self::STATES, true ) ? $wpdb->prepare( 'WHERE state = %s', $state ) : '';
 		$table    = $this->table();
-		$total    = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} {$where}" );
+		$total    = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i {$where}", $table ) );
 		$page     = min( max( 1, $page ), max( 1, (int) ceil( $total / $per_page ) ) );
-		$rows     = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$table} {$where} ORDER BY id DESC LIMIT %d OFFSET %d", $per_page, ( $page - 1 ) * $per_page ), ARRAY_A );
+		$rows     = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i {$where} ORDER BY id DESC LIMIT %d OFFSET %d", $table, $per_page, ( $page - 1 ) * $per_page ), ARRAY_A );
 
 		return array(
 			'rows'  => array_map( array( $this, 'decode' ), (array) $rows ),
@@ -297,7 +297,7 @@ class Outbox {
 		if ( ! Lifecycle::ensure() ) {
 			return 0;
 		}
-		$sql = $wpdb->prepare( 'DELETE FROM ' . $this->table() . ' WHERE state IN (' . self::DONE . ') AND created < %s ORDER BY id LIMIT %d', $utc, max( 1, $limit ) );
+		$sql = $wpdb->prepare( 'DELETE FROM %i WHERE state IN (' . self::DONE . ') AND created < %s ORDER BY id LIMIT %d', $this->table(), $utc, max( 1, $limit ) );
 
 		return (int) $wpdb->query( $sql );
 	}
@@ -394,18 +394,18 @@ class Outbox {
 	private function enforce_limits(): void {
 		global $wpdb;
 		$table  = $this->table();
-		$row    = $wpdb->get_row( 'SELECT COUNT(*) AS total, COALESCE(SUM(state IN (' . self::UNSENT . ')), 0) AS unsent FROM ' . $table, ARRAY_A );
+		$row    = $wpdb->get_row( $wpdb->prepare( 'SELECT COUNT(*) AS total, COALESCE(SUM(state IN (' . self::UNSENT . ')), 0) AS unsent FROM %i', $table ), ARRAY_A );
 		$total  = (int) ( $row['total'] ?? 0 );
 		$unsent = (int) ( $row['unsent'] ?? 0 );
 
 		if ( $unsent > self::MAX_UNSENT ) {
-			$wpdb->query( "DELETE FROM {$table} WHERE state IN (" . self::UNSENT . ')' );
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE state IN (' . self::UNSENT . ')', $table ) );
 			$this->insert( 'all', 'none', 0, array( '/' ), array(), "Replaced {$unsent} waiting changes" );
 			$total = $total - $unsent + 1;
 		}
 		$excess = $total - $this->max_rows();
 		if ( $excess > 0 ) {
-			$wpdb->query( "DELETE FROM {$table} WHERE state IN (" . self::DONE . ') ORDER BY id ASC LIMIT ' . (int) $excess );
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE state IN (' . self::DONE . ') ORDER BY id ASC LIMIT %d', $table, (int) $excess ) );
 		}
 	}
 
@@ -511,9 +511,9 @@ class Outbox {
 		if ( ! Lifecycle::ensure() ) {
 			return 0;
 		}
-		$sql = 'UPDATE ' . $this->table() . ' SET ' . $rest;
+		$sql = $wpdb->prepare( 'UPDATE %i SET ' . $rest, array_merge( array( $this->table() ), $args ) );
 
-		return (int) $wpdb->query( $args ? $wpdb->prepare( $sql, $args ) : $sql );
+		return (int) $wpdb->query( $sql );
 	}
 
 	/**
@@ -524,7 +524,7 @@ class Outbox {
 	private function exists( string $condition ): bool {
 		global $wpdb;
 
-		return Lifecycle::ensure() && (bool) $wpdb->get_var( "SELECT 1 FROM {$this->table()} WHERE {$condition} LIMIT 1" );
+		return Lifecycle::ensure() && (bool) $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM %i WHERE {$condition} LIMIT 1", $this->table() ) );
 	}
 
 	/**
