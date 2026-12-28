@@ -235,4 +235,13 @@ class ActivityTabTest extends LabTestCase {
 		$this->assertStringContainsString( 'Show failed changes', $off );
 		$this->assertStringNotContainsString( 'perfheadless_retry_all', $off );
 	}
+
+	public function test_every_activity_cell_is_labelled_with_its_column(): void {
+		$this->connect();
+		$this->seed( 2, 'failed' );
+		$this->assert_list_table_labels( $this->html( new Screen() ), 2 );
+
+		$this->connect( false );
+		$this->assert_list_table_labels( $this->html( new Screen() ), 2 );
+	}
 }
