@@ -132,7 +132,9 @@ class DispatcherTest extends LabTestCase {
 		}
 		$watcher = new Watcher( $connection );
 		$prop    = new \ReflectionProperty( $watcher, 'written' );
-		$prop->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$prop->setAccessible( true );
+		}
 		$prop->setValue( $watcher, $written );
 		$sender = $sender ?? new Sender( $connection, $secret, $outbox );
 
