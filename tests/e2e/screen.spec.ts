@@ -1,5 +1,5 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
-import { testsCli } from './utils/debug-log';
+import { testsCli, truncateTable } from './utils/debug-log';
 import { labAnswers, labInstall, labRemove } from './utils/lab';
 
 // SPEC F6 (§12 screen.spec): each status-header line shows for its condition, and where two hold the line higher
@@ -28,7 +28,7 @@ test.describe( 'Status header (F6)', () => {
 	test.beforeEach( async ( { requestUtils } ) => {
 		testsCli( 'wp option delete perfheadless_settings perfheadless_secret perfheadless_state || true' );
 		testsCli( "wp rewrite structure '/%postname%/' --hard && wp rewrite flush --hard || true" );
-		testsCli( 'wp eval "Performant\\HeadlessToolkit\\Lifecycle::ensure(); global \\$wpdb; \\$wpdb->query( \'TRUNCATE TABLE \' . \\$wpdb->prefix . \'perfheadless_changes\' );"' );
+		truncateTable( 'changes' );
 		labInstall();
 		await requestUtils.setupRest();
 	} );

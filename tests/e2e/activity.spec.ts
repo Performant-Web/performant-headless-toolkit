@@ -1,5 +1,5 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
-import { testsCli } from './utils/debug-log';
+import { testsCli, truncateTable } from './utils/debug-log';
 import { labInstall, labRemove, labAnswers } from './utils/lab';
 
 const SCREEN = 'tools.php?page=performant-headless-toolkit';
@@ -8,7 +8,7 @@ const SECRET = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEF0123456789abcdefghijkl
 test.describe( 'Activity tab', () => {
 	test.beforeEach( () => {
 		testsCli( 'wp option delete perfheadless_settings perfheadless_secret perfheadless_state' );
-		testsCli( 'wp eval "Performant\\HeadlessToolkit\\Lifecycle::ensure(); global \\$wpdb; \\$wpdb->query( \'TRUNCATE TABLE \' . \\$wpdb->prefix . \'perfheadless_changes\' );"' );
+		truncateTable( 'changes' );
 	} );
 
 	test.afterEach( () => {

@@ -1,12 +1,12 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
-import { testsCli, wpCli } from './utils/debug-log';
+import { testsCli, wpCli, truncateTable } from './utils/debug-log';
 import { headlessFixture } from './utils/fixture';
 
 const SCREEN = 'tools.php?page=performant-headless-toolkit&tab=redirects';
 
 test.describe( 'Redirects tab', () => {
 	test.beforeEach( () => {
-		testsCli( 'wp eval "Performant\\HeadlessToolkit\\Lifecycle::ensure(); global \\$wpdb; \\$wpdb->query( \'TRUNCATE TABLE \' . \\$wpdb->prefix . \'perfheadless_redirects\' );"' );
+		truncateTable( 'redirects' );
 	} );
 
 	test( 'adds a redirect, shows it, deletes it and shows the empty state', async ( { admin, page } ) => {

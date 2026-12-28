@@ -1,6 +1,6 @@
 import { test, expect, type Admin, type Editor } from '@wordpress/e2e-test-utils-playwright';
 import type { Page } from '@playwright/test';
-import { runDueCron, testsCli } from './utils/debug-log';
+import { runDueCron, testsCli, truncateTable } from './utils/debug-log';
 import { headlessFixture, headlessFixtureRemove, type HeadlessFixture } from './utils/fixture';
 import { labAnswers, labInstall, labRemove, labRequests } from './utils/lab';
 
@@ -64,7 +64,7 @@ test.describe( 'Refresh on publish (F3)', () => {
 	} );
 
 	test.beforeEach( () => {
-		testsCli( 'wp eval "Performant\\HeadlessToolkit\\Lifecycle::ensure(); global \\$wpdb; \\$wpdb->query( \'TRUNCATE TABLE \' . \\$wpdb->prefix . \'perfheadless_changes\' );"' );
+		truncateTable( 'changes' );
 		// A retry an earlier run scheduled for later would hold back this test's send until then.
 		testsCli( `wp eval 'Performant\\HeadlessToolkit\\Core\\Jobs::cancel( "send" );'` );
 		testsCli( 'rm -f wp-content/perfheadless-lab.jsonl' );
