@@ -244,4 +244,64 @@ class ActivityTabTest extends LabTestCase {
 		$this->connect( false );
 		$this->assert_list_table_labels( $this->html( new Screen() ), 2 );
 	}
+
+	/**
+	 * Rows per state, counted straight from the table: the source of truth for the screen's numbers.
+	 *
+	 * @return array<string, int>
+	 */
+	private function table_counts(): array {
+		global $wpdb;
+		$counts = array_fill_keys( array( 'queued', 'sending', 'waiting', 'sent', 'failed', 'cancelled' ), 0 );
+		foreach ( $wpdb->get_results( "SELECT state, COUNT(*) AS n FROM {$this->table} GROUP BY state", ARRAY_A ) as $row ) {
+			$counts[ $row['state'] ] = (int) $row['n'];
+		}
+
+		return $counts;
+	}
+
+	public function test_filter_counts_and_header_line_match_the_changes_table(): void {
+		global $wpdb;
+		$this->connect();
+		$fixture = array(
+			'queued'    => 1,
+			'sending'   => 2,
+			'waiting'   => 3,
+			'sent'      => 4,
+			'failed'    => 5,
+			'cancelled' => 6,
+		);
+		foreach ( $fixture as $state => $n ) {
+			$this->seed( $n, $state );
+		}
+
+		$html = $this->html( new Screen() );
+
+		$expected = $this->table_counts();
+		$this->assertSame( $fixture, $expected );
+		$this->assertStringContainsString( 'All <span class="count">(' . array_sum( $expected ) . ')</span>', $html );
+		foreach ( $expected as $state => $n ) {
+			$this->assertStringContainsString( ucfirst( $state ) . ' <span class="count">(' . $n . ')</span>', $html );
+		}
+		$this->assertStringContainsString( '5 changes could not be sent to the frontend.', $html );
+
+		$wpdb->query( "DELETE FROM {$this->table} WHERE state = 'failed'" );
+		$html = $this->html( new Screen() );
+		$this->assertStringContainsString( 'Failed <span class="count">(0)</span>', $html );
+		$this->assertStringNotContainsString( 'could not be sent to the frontend', $html );
+		$this->assertStringContainsString( '3 changes are waiting', $html );
+	}
+
+	public function test_an_empty_table_shows_zero_in_every_filter_and_no_header_line(): void {
+		$this->connect();
+		$html = $this->html( new Screen() );
+
+		$this->assertSame( array_fill_keys( array( 'queued', 'sending', 'waiting', 'sent', 'failed', 'cancelled' ), 0 ), $this->table_counts() );
+		$this->assertStringContainsString( 'All <span class="count">(0)</span>', $html );
+		foreach ( array( 'Queued', 'Sending', 'Waiting', 'Sent', 'Failed', 'Cancelled' ) as $label ) {
+			$this->assertStringContainsString( $label . ' <span class="count">(0)</span>', $html );
+		}
+		$this->assertStringNotContainsString( 'could not be sent to the frontend', $html );
+		$this->assertStringNotContainsString( 'are waiting', $html );
+	}
 }
