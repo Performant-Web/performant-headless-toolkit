@@ -41,7 +41,7 @@ class StoreTest extends WP_UnitTestCase {
 
 	public function set_up() {
 		global $wpdb;
-		Lifecycle::ensure(); // DDL commits, so before the transaction starts.
+		$this->assertTrue( Lifecycle::ensure(), 'The tables exist: ' . wp_json_encode( Settings::state()['table_error'] ?? null ) ); // DDL commits, so before the transaction starts.
 		parent::set_up();
 		$this->table = $wpdb->prefix . 'perfheadless_redirects';
 		$wpdb->query( "DELETE FROM {$this->table}" );

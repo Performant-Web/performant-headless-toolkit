@@ -40,7 +40,7 @@ class WatcherTest extends WP_UnitTestCase {
 	public function set_up() {
 		global $wpdb;
 		// DDL commits the suite's transaction, so make the table before it starts (and never drop it here).
-		Lifecycle::ensure();
+		$this->assertTrue( Lifecycle::ensure(), 'The tables exist: ' . wp_json_encode( Settings::state()['table_error'] ?? null ) );
 		parent::set_up();
 		$this->table = $wpdb->prefix . 'perfheadless_changes';
 		$wpdb->query( "DELETE FROM {$this->table}" );

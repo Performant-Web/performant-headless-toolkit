@@ -59,7 +59,12 @@ test.describe( 'Org pain suite: no outbound requests', () => {
 				}
 			} );
 			for ( const path of frontEnd ) {
-				await page.goto( path, { waitUntil: 'load' } );
+				// A 404 with an empty body (some stacks' theme) makes Chromium reject goto(); the requests were still seen.
+				await page.goto( path, { waitUntil: 'load' } ).catch( ( error: Error ) => {
+					if ( ! error.message.includes( 'ERR_HTTP_RESPONSE_CODE_FAILURE' ) ) {
+						throw error;
+					}
+				} );
 			}
 			await visitor.close();
 			return found;
