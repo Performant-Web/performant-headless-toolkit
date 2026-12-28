@@ -29,6 +29,10 @@ The redirect list: while "Publish the list of old and new addresses" is on, `GET
 
 The preview link carries the editor's WordPress user id inside a signed token that expires after 15 minutes; it goes to the frontend through the editor's own browser. No other personal data is sent. Nothing is sent to us or to anyone else, and there is no account with us.
 
+== Privacy ==
+
+The plugin stores no personal data. Its tables hold the paths and tags of changed public content, the redirects (old and new addresses) and an event log of its own calls. The preview link's user id lives only in the signed link and in the frontend's cookie. Nothing is sent to us.
+
 == Frequently Asked Questions ==
 
 = Why did my change reach the frontend a few minutes late? =
@@ -41,11 +45,11 @@ A security plugin, or any plugin that closes the REST API to logged-out requests
 
 = How do I set up previews on my frontend? =
 
-Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and copy `app/api/draft/route.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository. The example files are not in the plugin's zip. The route reads the draft with the preview link's token, keeps the token in an HTTP-only cookie until the link expires, switches Draft Mode on, and sends the editor to the page's path.
+Set `WORDPRESS_URL` (your WordPress address) in the frontend's environment and copy `app/api/draft/route.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in [the plugin's source repository](https://github.com/Performant-Web/performant-headless-toolkit/tree/main/examples/next-app-router). The example files are not in the plugin's zip. The route reads the draft with the preview link's token, keeps the token in an HTTP-only cookie until the link expires, switches Draft Mode on, and sends the editor to the page's path.
 
 = How do I send old addresses to the new ones on my frontend? =
 
-Set `WORDPRESS_URL` in the frontend's environment, switch on "Publish the list of old and new addresses" in the plugin's settings, and copy `proxy.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in the plugin's source repository to your app's root and `lib/`. The frontend fetches the list with the tag `redirects`, so a change in WordPress reaches it at once. A page is served as usual when WordPress is down or the list is off. To add redirects from the old slugs WordPress already stores for your published posts, run `wp performant-headless redirects import-old-slugs` (add `--dry-run` to see what it would do first).
+Set `WORDPRESS_URL` in the frontend's environment, switch on "Publish the list of old and new addresses" in the plugin's settings, and copy `proxy.ts` and `lib/performant-headless.ts` from `examples/next-app-router/` in [the plugin's source repository](https://github.com/Performant-Web/performant-headless-toolkit/tree/main/examples/next-app-router) to your app's root and `lib/`. The frontend fetches the list with the tag `redirects`, so a change in WordPress reaches it at once. A page is served as usual when WordPress is down or the list is off. To add redirects from the old slugs WordPress already stores for your published posts, run `wp performant-headless redirects import-old-slugs` (add `--dry-run` to see what it would do first).
 
 = Uninstalling on a large network =
 
@@ -57,7 +61,18 @@ Yes. Define `PERFHEADLESS_PREVIEW_ON`, `PERFHEADLESS_REFRESH_ON`, `PERFHEADLESS_
 
 = Which Next.js version do the example files use? =
 
-The example files for the App Router (the revalidate route and its signature check, in the plugin's source repository under `examples/next-app-router/`) are written for Next.js 16 (their `package.json` pins `^16.0.0`), which has the two-argument `revalidateTag()`.
+The example files for the App Router (the revalidate route and its signature check, in [the plugin's source repository](https://github.com/Performant-Web/performant-headless-toolkit/tree/main/examples/next-app-router) under `examples/next-app-router/`) are written for Next.js 16 (their `package.json` pins `^16.0.0`), which has the two-argument `revalidateTag()`.
+
+= How do I go back to an earlier version? =
+
+Back up your database first. Then deactivate the plugin: its background jobs stop, and its settings, tables and secret stay. To go back to an earlier version, put that version's zip in place and activate it; activation only creates tables that are missing and never deletes data. Version 0.1.0 is the first release, so there is no earlier zip: to remove the plugin, delete it, which also removes its settings and secret, and its tables and event log unless "Keep data when the plugin is deleted" is ticked.
+
+== Screenshots ==
+
+1. Connection: the frontend address, the secret and Test connection.
+2. Activity: the changes sent to the frontend, filtered by state, with Retry.
+3. Redirects: old and new addresses, searchable, with a form to add one.
+4. Paths and tags: extra paths and tags for each post type.
 
 == Changelog ==
 
