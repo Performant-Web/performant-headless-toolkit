@@ -339,7 +339,7 @@ class CliTest extends LabTestCase {
 	public function test_redirects_list_csv_json_and_bad_format() {
 		$this->seed_redirects( 3 );
 		$csv  = $this->cli()->run_redirects( array( 'list' ), array( 'format' => 'csv' ) );
-		$rows = array_map( 'str_getcsv', $csv['lines'] );
+		$rows = array_map( static fn( $line ) => str_getcsv( $line, ',', '"', '\\' ), $csv['lines'] );
 		$this->assertSame( array( 'id', 'source', 'destination', 'permanent', 'origin', 'created' ), $rows[0] );
 		$this->assertCount( 4, $rows );
 		$this->assertGreaterThan( (int) $rows[2][0], (int) $rows[1][0] );

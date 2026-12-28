@@ -277,7 +277,9 @@ class RestTest extends LabTestCase {
 		$this->connect_refresh();
 		global $wpdb;
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . 'perfheadless_changes' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL
+		$wpdb->suppress_errors( true ); // The missing table is the point: keep wpdb's error out of the output.
 		$r = $this->call( 'POST', '/performant-headless/v1/changes', array( 'paths' => array( '/hello/' ) ) );
+		$wpdb->suppress_errors( false );
 		$this->assertSame( 500, $r->get_status() );
 		$this->assertSame( 'perfheadless_no_table', $r->as_error()->get_error_code() );
 		$this->assertNotSame( '', $r->as_error()->get_error_message() );
