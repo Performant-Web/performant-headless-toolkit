@@ -16,4 +16,4 @@ The **later** items of SPEC §4 and §7, written as F7 to F12 in SPEC §8b (scop
 
 ## Next
 
-Feedback from the first users, then the decisions the owner has not taken (rewriting URLs in content, a build hook, an email on repeated failure, the address or secret in `wp-config.php`; listed in the v0.2 pull request), then the Pro candidates in SPEC §7 (in the Pro repo, once v0.1 ships).
+Feedback from the first users, then the Pro candidates in SPEC §7 (in the Pro repo, once v0.1 ships). The four decisions from issue #219 (rewriting URLs in content, a build hook, an email on repeated failure, the address or secret in `wp-config.php`) are recorded as not doing in SPEC §7.

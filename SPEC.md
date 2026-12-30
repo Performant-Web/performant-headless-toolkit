@@ -66,7 +66,7 @@ This category has no low-star reviews to quote: the four plugins in the factory 
 | Lets a decoupled frontend authenticate with WordPress (GraphQL mutations and REST endpoints, used by its npm packages) | not doing: nobody signs in through the frontend; a preview is a short-lived signed link | F2, Must never 1 |
 | Redirect public route requests to the frontend | v0.1, once the owner switches it on | F5 |
 | A filter to leave routes out of that redirect; a filter for its status code; robots.txt and feeds not redirected (changelog 0.8.3, 1.6.0, 1.2.0, 0.7.11) | v0.1 | F5, §9 |
-| Rewrite WordPress URLs to frontend URLs in queried content; use the WordPress domain for media URLs | later; v0.1 leaves content as WordPress stores it | §7 |
+| Rewrite WordPress URLs to frontend URLs in queried content; use the WordPress domain for media URLs | not doing for now (decided on #219): v0.1 leaves content as WordPress stores it | §7 |
 | Hide "theme" admin pages | not doing: the plugin changes nothing in the admin outside its own screen | Must never 9 |
 | Remove unregistered menu locations (opt-in, changelog 1.4.0); block sets (1.1.0) | not doing: neither is part of preview, refresh or redirects | — |
 | Opt-in anonymous usage data (changelog 1.2.0) | not doing: no telemetry of any kind | STANDARDS N4 |
@@ -78,7 +78,7 @@ This category has no low-star reviews to quote: the four plugins in the factory 
 | *On-Demand Revalidation:* purge Cloudflare's cache | not doing: another service and another account | — |
 | *On-Demand Revalidation:* a "Disable scheduled revalidation" option | not doing: nothing is scheduled unless a call failed | F3 |
 | *HeadlessNext Connector:* a call on publish, update and delete that doesn't delay publishing; a secret; a settable route | v0.1 | F1, F3 |
-| *JAMstack Deployments:* start a full rebuild through a build hook (from its reviews) | later | §7 |
+| *JAMstack Deployments:* start a full rebuild through a build hook (from its reviews) | not doing (decided on #219): a second address that isn't the frontend's; a site can call its own hook with `perfheadless_change_sent` | §7 |
 | *WPGraphQL:* a GraphQL API | not doing: the frontend reads content through the REST API or WPGraphQL, whichever the site already has | — |
 | *On-Demand Revalidation:* custom paths and tags per post type, with placeholders (the **later** row above) | **v0.2**: extra paths and tags per post type on our screen, with placeholders, added to the sensible ones | F7 |
 | *Headless Mode:* set by a constant in `wp-config.php` (the **later** row above) | **v0.2**: a constant for each of the four switches | F11 |
@@ -137,15 +137,18 @@ The plugin does the whole job for one site with one frontend, and all of it is f
 
 These items of "Not doing (v1)" above are done in v0.2: per-post-type paths and tags, redirects for changed term addresses, importing the old slugs, a constant in place of the screen (the four switches only), `_embed`, and the child pages of a page whose slug changed. They stay as written: nothing in v0.2 changes the v0.1 text.
 
-**Not in v0.2 (decisions the owner has not taken).** Each is a change of a Must never rule, an outside connection, a dependency, new personal data, a deletion or migration, an uninstall change or a free-and-Pro move, so it is not specified here: rewriting URLs in content; a full rebuild through a build hook; an email when calls keep failing; the address or the secret in `wp-config.php`. Pro candidates stay where they are.
+**Decided not to build (#219, 2026-12-30).** Mike accepted the recommendations on issue #219, so these four are not doing: rewriting URLs in content; a full rebuild through a build hook; an email when calls keep failing; the address or the secret in `wp-config.php`. Each has its reason in *Not doing (v1)* below. Pro candidates stay where they are.
 
 **Not doing (v1), and why:**
 - **More than one frontend.** One address keeps the destination of every call obvious. A staging copy of the site connects to its own frontend.
-- **Rewriting URLs in content, or changing permalinks to the frontend's address.** It changes what every other reader of the content gets (feeds, the REST API, other plugins). Frontends already map the WordPress address to their own; later, as a switch, from support requests.
+- **Rewriting URLs in content, or changing permalinks to the frontend's address.** It changes what every other reader of the content gets (feeds, the REST API, other plugins; Must never 9). Frontends already map the WordPress address to their own. Not doing for now (#219); revisit as an opt-in switch only if support requests ask.
 - **Hiding theme screens, cleaning menu locations, block sets.** Not part of the three jobs (Must never 9).
 - **A frontend other than a Next.js App Router app.** The contract in §9 is plain HTTP, so any frontend can implement it; v0.1 ships and tests examples for the App Router only.
 - **Adding to the WPGraphQL schema.** A WPGraphQL site gets the post's id from the preview route and asks its own API for the draft.
-- **A full rebuild through a build hook; per-post-type paths and tags on the screen; redirects for changed term addresses; importing the old slugs WordPress already stores; a constant in `wp-config.php` in place of the screen; `_embed` on the preview route; an email when calls keep failing:** each is small and waits for a support request. The filters in §9 cover the first needs.
+- **Per-post-type paths and tags on the screen; redirects for changed term addresses; importing the old slugs WordPress already stores; a constant in `wp-config.php` in place of the screen; `_embed` on the preview route:** each is small and waits for a support request. The filters in §9 cover the first needs.
+- **A full rebuild through a build hook:** a second address that isn't the frontend's (Must never 4 and 5). A site can already call its own hook with the `perfheadless_change_sent` action, and a readme FAQ line can show how. Decided on #219.
+- **An email when calls keep failing:** it would send email, which only the owner decides. The status header's red and amber lines, the Activity tab and Copy diagnostics already report failures (Must never 7). Decided on #219.
+- **The frontend address or the secret in `wp-config.php`:** the secret's rules (Must never 3) cover where it lives, and the screen never shows the secret anyway. The address could follow F11's pattern if a support request asks. Decided on #219.
 - **Changes that don't save a post.** Stock and price changes made by an order, or a menu or a site title edited, send no call in v0.1; "Refresh everything" covers them by hand. The same goes for the child pages of a page whose slug changed: their addresses change without a save, so v0.1 refreshes and redirects the saved page only. "Refresh everything" refreshes the children, and their redirects are added by hand or with the WP-CLI import.
 
 ## 8. User flows and acceptance criteria
