@@ -1,4 +1,5 @@
 === Performant Headless Toolkit ===
+Contributors: performantweb
 Tags: headless, nextjs, preview, revalidation, redirects
 Requires at least: 6.8
 Tested up to: 7.2
