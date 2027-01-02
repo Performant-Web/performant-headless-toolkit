@@ -163,7 +163,7 @@ class SendJobTest extends LabTestCase {
 		$job      = $this->job();
 		$this->queue( 300 );
 		Lab::answer( '/api/revalidate', array( '200' ) );
-		$ref = new \ReflectionProperty( $job, 'clock' );
+		$ref = perfheadless_accessible( new \ReflectionProperty( $job, 'clock' ) );
 		if ( PHP_VERSION_ID < 80100 ) {
 			$ref->setAccessible( true );
 		}
