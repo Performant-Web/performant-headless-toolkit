@@ -131,7 +131,7 @@ class DispatcherTest extends LabTestCase {
 			);
 		}
 		$watcher = new Watcher( $connection );
-		$prop    = new \ReflectionProperty( $watcher, 'written' );
+		$prop    = perfheadless_accessible( new \ReflectionProperty( $watcher, 'written' ) );
 		if ( PHP_VERSION_ID < 80100 ) {
 			$prop->setAccessible( true );
 		}

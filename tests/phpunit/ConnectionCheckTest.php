@@ -130,7 +130,7 @@ class ConnectionCheckTest extends LabTestCase {
 	public function test_a_301_names_the_scheme_and_host_of_a_relative_location() {
 		// The lab has no relative redirect; the helper's contract is the frontend's own scheme and host.
 		$check = $this->connect();
-		$m     = new \ReflectionMethod( $check, 'redirect_target' );
+		$m     = perfheadless_accessible( new \ReflectionMethod( $check, 'redirect_target' ) );
 		if ( PHP_VERSION_ID < 80100 ) {
 			$m->setAccessible( true );
 		}
